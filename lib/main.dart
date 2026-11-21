@@ -5,6 +5,7 @@ import 'package:sembast_web/sembast_web.dart';
 
 import 'app.dart';
 import 'config.dart';
+import 'data/logements_source.dart';
 import 'data/parcelles_source.dart';
 import 'data/secteurs_source.dart';
 import 'data/tournee_repository.dart';
@@ -51,7 +52,9 @@ Future<TourneeController> _demarrer() async {
   final repo = await TourneeRepository.ouvrir(databaseFactoryWeb, nom: nomBase);
   // Contours des tournées des pompiers (assets/data/tournees.json).
   final secteurs = await SecteursSource().charger();
-  final controller = TourneeController(repo: repo, jeu: jeu, secteurs: secteurs);
+  // Nombre de logements des immeubles (assets/data/logements.json, BD TOPO).
+  final logements = await LogementsSource().charger();
+  final controller = TourneeController(repo: repo, jeu: jeu, secteurs: secteurs, logements: logements);
   await controller.charger();
   // Synchronisation entre téléphones, intégrée à l'app quand GitHub la construit
   // avec l'adresse du serveur et la clé (voir config.dart).

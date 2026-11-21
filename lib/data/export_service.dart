@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../models/campagne.dart';
 import '../models/etat_parcelle.dart';
+import '../models/logements.dart';
 import '../models/memo.dart';
 import '../models/statut.dart';
 
@@ -13,6 +14,7 @@ class ResultatImport {
     required this.autreVersionCarte,
     this.exporteLe,
     this.memos,
+    this.logements,
   });
 
   /// États à importer (parcelles connues uniquement, sans « non visité »).
@@ -21,6 +23,11 @@ class ResultatImport {
   /// Mémos du fichier, ou `null` si le fichier n'en contient pas (export
   /// antérieur aux mémos) : on garde alors ceux du téléphone.
   final Map<String, Set<Memo>>? memos;
+
+  /// Nombres de logements corrigés par les pompiers (avec les mémos), ou
+  /// `null` si le fichier contient des mémos mais pas de logements corrigés
+  /// (export antérieur aux immeubles) ou pas de mémos du tout.
+  final Map<String, int>? logements;
 
   /// Nombre d'états ignorés car la maison n'existe pas sur la carte de l'app.
   final int ignores;
@@ -35,6 +42,12 @@ class ResultatImport {
 class ExportService {
   static const format = 'tournee-calendriers';
   static const versionFormat = 1;
+
+  /// Logement d'un immeuble dont la parcelle est connue.
+  static bool _logementConnu(String id, Set<String> idsConnus) {
+    final logement = Logements.lire(id);
+    return logement != null && idsConnus.contains(logement.parcelleId);
+  }
 
   static const _pasUnExport = 'Ce fichier n\'est pas une sauvegarde de l\'appli tournée.';
   static const _abime = 'Ce fichier de sauvegarde est abîmé : il ne peut pas être importé.';
@@ -52,6 +65,7 @@ class ExportService {
     required DateTime maintenant,
     Campagne? campagne,
     Map<String, Set<Memo>> memos = const {},
+    Map<String, int> logements = const {},
   }) {
     final liste = etats.where((e) => e.statut != Statut.nonVisite).toList()
       ..sort((a, b) => a.parcelleId.compareTo(b.parcelleId));
@@ -67,6 +81,9 @@ class ExportService {
       'memos': [
         for (final id in memos.keys.toList()..sort())
           if (memos[id]!.isNotEmpty) {'id': id, 'm': Memo.versNoms(memos[id]!)},
+      ],
+      'logements': [
+        for (final id in logements.keys.toList()..sort()) {'id': id, 'n': logements[id]},
       ],
     });
   }
@@ -109,7 +126,7 @@ class ExportService {
       if (etat == null) throw const FormatException(_abime);
       final cible = idsConnus == null
           ? correspondances[id] ?? id // restauration : tout est gardé
-          : idsConnus.contains(id)
+          : idsConnus.contains(id) || _logementConnu(id, idsConnus)
               ? id
               : correspondances[id];
       if (cible == null) {
@@ -139,6 +156,19 @@ class ExportService {
       }
     }
 
+    // Nombres de logements corrigés (absents des exports faits avant les immeubles).
+    Map<String, int>? logements;
+    final listeLogements = json['logements'];
+    if (listeLogements is List) {
+      logements = {};
+      for (final e in listeLogements) {
+        if (e is! Map || e['id'] is! String || e['n'] is! int) throw const FormatException(_abime);
+        final id = e['id'] as String;
+        if (idsConnus != null && !idsConnus.contains(id)) continue;
+        logements[id] = (e['n'] as int).clamp(1, Logements.maximum);
+      }
+    }
+
     final exporteLe = json['exporteLe'];
     return ResultatImport(
       etats: [for (final l in parId.values) EtatParcelle.lePlusParlant(l)],
@@ -146,6 +176,7 @@ class ExportService {
       autreVersionCarte: json['versionBatiments'] != versionCarte,
       exporteLe: exporteLe is String ? DateTime.tryParse(exporteLe) : null,
       memos: memos,
+      logements: logements,
     );
   }
 }

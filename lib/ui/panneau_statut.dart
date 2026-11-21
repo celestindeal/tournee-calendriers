@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../models/logements.dart';
 import '../models/parcelle.dart';
 import '../models/statut.dart';
 import '../state/tournee_controller.dart';
@@ -15,16 +16,16 @@ class PanneauStatut extends StatelessWidget {
   final TourneeController controller;
   final Parcelle parcelle;
 
-  static const _statutsPrincipaux = [Statut.achete, Statut.aRepasser, Statut.refus, Statut.nonConcerne];
+  static const statutsPrincipaux = [Statut.achete, Statut.aRepasser, Statut.refus, Statut.nonConcerne];
 
   /// Libellés courts : quatre boutons tiennent sur la largeur d'un téléphone.
   static String libelleCourt(Statut statut) => switch (statut) {
-        Statut.achete => 'Acheté',
-        Statut.aRepasser => 'À repasser',
-        Statut.refus => 'Refus',
-        Statut.nonConcerne => 'Non concerné',
-        Statut.nonVisite => 'Non visité',
-      };
+    Statut.achete => 'Acheté',
+    Statut.aRepasser => 'À repasser',
+    Statut.refus => 'Refus',
+    Statut.nonConcerne => 'Non concerné',
+    Statut.nonVisite => 'Non visité',
+  };
 
   void _choisir(Statut statut) {
     controller.selectionner(null);
@@ -148,25 +149,44 @@ class PanneauStatut extends StatelessWidget {
                 padding: const EdgeInsets.only(right: 12),
                 child: Row(
                   children: [
-                    for (final (i, s) in _statutsPrincipaux.indexed) ...[
+                    for (final (i, s) in statutsPrincipaux.indexed) ...[
                       if (i > 0) const SizedBox(width: 6),
-                      Expanded(child: _BoutonStatut(statut: s, actif: s == actuel, onPressed: () => _choisir(s))),
+                      Expanded(
+                        child: BoutonStatut(statut: s, actif: s == actuel, onPressed: () => _choisir(s)),
+                      ),
                     ],
                   ],
                 ),
               ),
-              if (actuel != Statut.nonVisite)
-                Padding(
-                  padding: const EdgeInsets.only(right: 12, top: 2),
-                  child: TextButton.icon(
-                    key: const Key('bouton-nonVisite'),
-                    icon: const Icon(Icons.undo, size: 18),
-                    onPressed: () => _choisir(Statut.nonVisite),
-                    label: const Text('Remettre en « non visité »'),
-                  ),
-                )
-              else
-                const SizedBox(height: 6),
+              Padding(
+                padding: const EdgeInsets.only(right: 12, top: 2),
+                child: Row(
+                  children: [
+                    // Le bouton prend toute la place restante (texte coupé si l'écran est étroit).
+                    Expanded(
+                      child: actuel == Statut.nonVisite
+                          ? const SizedBox.shrink()
+                          : Align(
+                              alignment: Alignment.centerLeft,
+                              child: TextButton.icon(
+                                key: const Key('bouton-nonVisite'),
+                                icon: const Icon(Icons.undo, size: 18),
+                                onPressed: () => _choisir(Statut.nonVisite),
+                                label: const Text('Non visité', overflow: TextOverflow.ellipsis),
+                              ),
+                            ),
+                    ),
+                    // Immeuble pas reconnu par la carte : on indique les logements à la main.
+                    if (Logements.estPossible(parcelle.id))
+                      TextButton.icon(
+                        key: const Key('bouton-plusieurs-logements'),
+                        icon: const Icon(Icons.apartment, size: 18),
+                        onPressed: () => controller.changerNbLogements(parcelle.id, 2),
+                        label: const Text('Plusieurs logements'),
+                      ),
+                  ],
+                ),
+              ),
             ],
           ),
         ),
@@ -175,8 +195,9 @@ class PanneauStatut extends StatelessWidget {
   }
 }
 
-class _BoutonStatut extends StatelessWidget {
-  const _BoutonStatut({required this.statut, required this.actif, required this.onPressed});
+/// Gros bouton de statut (couleur du statut, coché s'il est actif).
+class BoutonStatut extends StatelessWidget {
+  const BoutonStatut({super.key, required this.statut, required this.actif, required this.onPressed});
 
   final Statut statut;
   final bool actif;

@@ -288,7 +288,7 @@ Future<void> afficherDetailAvancement(BuildContext context, TourneeController co
                 gras: true,
                 key: const Key('detail-visitees'),
               ),
-              ligne(null, 'Maisons comptées', '${a.total}'),
+              ligne(null, 'Logements comptés (une maison = 1)', '${a.total}'),
               ligne(Statut.nonConcerne.couleur, 'Non concernées (pas comptées)', '${a.nonConcernes}'),
             ],
           ),

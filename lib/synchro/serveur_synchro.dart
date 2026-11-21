@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import '../models/logements.dart';
 import 'changement.dart';
 
 /// Problème de synchronisation à montrer à l'utilisateur.
@@ -188,6 +189,15 @@ class ServeurPocketBase implements ServeurSynchro {
   static String idEnregistrement(Changement c) {
     final prefixe = c.type == TypeChangement.statut ? 's' : 'm';
     final id = c.parcelleId;
+    // Logement d'un immeuble (« 422340000B1353~3 ») : « l », le numéro du
+    // logement (2 caractères en base 36), puis la parcelle sur 12 caractères :
+    // ses 12 chiffres et sa section (2 caractères en base 36) réunis en un nombre.
+    if (Logements.lire(id) case final logement?) {
+      if (c.type != TypeChangement.statut) throw ArgumentError('Mémos sur un logement : $id');
+      final p = logement.parcelleId;
+      final nombre = int.parse(p.substring(0, 8) + p.substring(10)) * 1296 + int.parse(p.substring(8, 10), radix: 36);
+      return 'l${logement.numero.toRadixString(36).padLeft(2, '0')}${nombre.toRadixString(36).padLeft(12, '0')}';
+    }
     if (RegExp(r'^[0-9A-Za-z]{14}$').hasMatch(id)) return '$prefixe${id.toLowerCase()}';
     // Bâtiment sans parcelle (« bat-u054gtzex ») : « x », la longueur, puis
     // l'identifiant complété par des zéros.

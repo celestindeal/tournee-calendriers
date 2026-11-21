@@ -27,6 +27,7 @@ class CoucheParcelles extends StatefulWidget {
 typedef _Dessin = ({
   Statut statut,
   bool estompe,
+  bool enCours,
   List<Polygon<String>> terrain,
   List<Polygon<String>> batiments,
 });
@@ -86,12 +87,18 @@ class _CoucheParcellesState extends State<CoucheParcelles> {
     final statut = widget.controller.statutDe(p.id);
     // Maison hors de ma tournée : estompée (toujours touchable).
     final estompe = !widget.controller.estDansMaTournee(p.id);
+    // Immeuble commencé mais pas fini : contour vert (« en cours »).
+    final enCours = widget.controller.estEnCours(p.id);
     final enCache = _cache[p.id];
-    if (enCache != null && enCache.statut == statut && enCache.estompe == estompe) return enCache;
+    if (enCache != null && enCache.statut == statut && enCache.estompe == estompe && enCache.enCours == enCours) {
+      return enCache;
+    }
     final nonVisite = statut == Statut.nonVisite;
+    final contourEnCours = Statut.achete.couleur.withValues(alpha: estompe ? 0.35 : 1);
     final dessin = (
       statut: statut,
       estompe: estompe,
+      enCours: enCours,
       // Terrain : simple contour gris fin tant que rien n'est fait (carte lisible),
       // rempli de la couleur du statut ensuite.
       terrain: [
@@ -99,10 +106,12 @@ class _CoucheParcellesState extends State<CoucheParcelles> {
           Polygon<String>(
             points: contour,
             color: nonVisite ? null : statut.couleur.withValues(alpha: estompe ? 0.12 : 0.35),
-            borderColor: nonVisite
+            borderColor: enCours
+                ? contourEnCours
+                : nonVisite
                 ? Color(estompe ? 0x40757575 : 0x99757575)
                 : statut.couleur.withValues(alpha: estompe ? 0.35 : 1),
-            borderStrokeWidth: nonVisite || estompe ? 1 : 2,
+            borderStrokeWidth: (nonVisite && !enCours) || estompe ? 1 : 2,
             strokeCap: StrokeCap.butt,
             strokeJoin: StrokeJoin.miter,
           ),
@@ -115,12 +124,14 @@ class _CoucheParcellesState extends State<CoucheParcelles> {
             points: contour,
             hitValue: p.id,
             color: statut.couleur.withValues(alpha: estompe ? (nonVisite ? 0.2 : 0.35) : (nonVisite ? 0.55 : 0.9)),
-            borderColor: estompe
+            borderColor: enCours
+                ? contourEnCours
+                : estompe
                 ? const Color(0x55757575)
                 : nonVisite
                 ? const Color(0xFF424242)
                 : statut.couleur,
-            borderStrokeWidth: estompe ? 1 : 1.5,
+            borderStrokeWidth: enCours && !estompe ? 3 : (estompe ? 1 : 1.5),
             strokeCap: StrokeCap.butt,
             strokeJoin: StrokeJoin.miter,
           ),

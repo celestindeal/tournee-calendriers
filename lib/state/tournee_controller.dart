@@ -9,6 +9,7 @@ import '../models/campagne.dart';
 import '../models/etat_parcelle.dart';
 import '../models/filtre.dart';
 import '../models/jeu_parcelles.dart';
+import '../models/logements.dart';
 import '../models/memo.dart';
 import '../models/parcelle.dart';
 import '../models/secteur.dart';
@@ -27,6 +28,7 @@ class TourneeController extends ChangeNotifier {
     required this._repo,
     required this.jeu,
     this.secteurs = const [],
+    this.logements = const Logements(),
     DateTime Function()? horloge,
   }) : _horloge = horloge ?? DateTime.now,
        _parId = {for (final b in jeu.parcelles) b.id: b},
@@ -48,6 +50,15 @@ class TourneeController extends ChangeNotifier {
 
   /// Les tournées des pompiers (contours sur la carte), triées par numéro.
   final List<Secteur> secteurs;
+
+  /// Nombre de logements des immeubles d'après la carte (BD TOPO).
+  final Logements logements;
+
+  /// Nombre de logements corrigé par les pompiers (gardé d'une campagne à l'autre).
+  final Map<String, int> _logementsCorriges = {};
+
+  /// Mentions des sources des données (cadastre, adresses, logements).
+  List<String> get sources => [...jeu.sources, ?logements.source];
 
   /// Numéro de la tournée de chaque parcelle (absente = hors des tournées).
   final Map<String, int> _secteurDeParcelle;
@@ -92,7 +103,14 @@ class TourneeController extends ChangeNotifier {
   int get nbEtatsEnregistres => _etats.length;
 
   /// Statuts enregistrés pour des parcelles absentes de la carte actuelle.
-  int get nbEtatsInconnus => _etats.keys.where((id) => !_parId.containsKey(id)).length;
+  int get nbEtatsInconnus => _etats.keys.where((id) => !_idConnu(id)).length;
+
+  /// Parcelle de la carte, ou logement d'une parcelle de la carte.
+  bool _idConnu(String id) {
+    if (_parId.containsKey(id)) return true;
+    final logement = Logements.lire(id);
+    return logement != null && _parId.containsKey(logement.parcelleId);
+  }
 
   /// Nombre de parcelles qui ont au moins un mémo.
   int get nbParcellesAvecMemos => _memos.length;
@@ -133,6 +151,9 @@ class TourneeController extends ChangeNotifier {
     _datesMemos
       ..clear()
       ..addAll(await _repo.lireDatesMemos());
+    _logementsCorriges
+      ..clear()
+      ..addAll(await _repo.lireNbLogements());
     _archives = await _repo.lireArchives();
     _campagne = await _repo.lireCampagne();
     if (_campagne == null) {
@@ -184,7 +205,114 @@ class TourneeController extends ChangeNotifier {
 
   // --- Statuts ----------------------------------------------------------
 
-  Statut statutDe(String parcelleId) => _etats[parcelleId]?.statut ?? Statut.nonVisite;
+  /// Statut d'une maison, ou d'un immeuble d'après ses logements (voir
+  /// [Logements.statutImmeuble] : commencé mais pas fini = « non visité »).
+  Statut statutDe(String parcelleId) => estImmeuble(parcelleId)
+      ? Logements.statutImmeuble(statutsLogements(parcelleId))
+      : _etats[parcelleId]?.statut ?? Statut.nonVisite;
+
+  // --- Immeubles (plusieurs logements sur la parcelle) --------------------
+
+  /// Nombre de logements de la parcelle : corrigé par les pompiers, sinon
+  /// celui de la carte (BD TOPO), sinon 1.
+  int nbLogements(String parcelleId) => _logementsCorriges[parcelleId] ?? logements.parParcelle[parcelleId] ?? 1;
+
+  /// La parcelle a plusieurs logements, suivis un par un.
+  bool estImmeuble(String parcelleId) => nbLogements(parcelleId) >= 2;
+
+  /// Statut d'un logement ([numero] à partir de 1). Tant qu'aucun logement n'a
+  /// son propre statut, ils ont celui de la parcelle (saisi avant qu'elle
+  /// devienne un immeuble).
+  Statut statutLogement(String parcelleId, int numero) =>
+      (_etats[Logements.id(parcelleId, numero)] ?? _etats[parcelleId])?.statut ?? Statut.nonVisite;
+
+  /// Statuts des logements de l'immeuble, du n°1 au dernier.
+  List<Statut> statutsLogements(String parcelleId) => [
+    for (var n = 1; n <= nbLogements(parcelleId); n++) statutLogement(parcelleId, n),
+  ];
+
+  /// Compte des logements de l'immeuble par statut.
+  ResumeImmeuble resumeImmeuble(String parcelleId) => ResumeImmeuble(statutsLogements(parcelleId));
+
+  /// Immeuble commencé mais pas fini, sans rien à repasser (« en cours » sur la carte).
+  bool estEnCours(String parcelleId) => estImmeuble(parcelleId) && resumeImmeuble(parcelleId).enCours;
+
+  /// Change le statut d'un logement. La première fois, le statut que la
+  /// parcelle avait avant de devenir un immeuble est recopié sur tous ses
+  /// logements (puis effacé de la parcelle).
+  Future<bool> changerStatutLogement(String parcelleId, int numero, Statut statut) async {
+    if (!_parId.containsKey(parcelleId) || numero < 1 || numero > nbLogements(parcelleId)) return false;
+    if (!await _repartirSurLogements(parcelleId)) return false;
+    return changerStatut(Logements.id(parcelleId, numero), statut);
+  }
+
+  /// Donne le même statut à tous les logements de l'immeuble.
+  Future<bool> changerStatutImmeuble(String parcelleId, Statut statut) async {
+    if (!_parId.containsKey(parcelleId)) return false;
+    if (!await _repartirSurLogements(parcelleId)) return false;
+    var ok = true;
+    for (var n = 1; n <= nbLogements(parcelleId); n++) {
+      if (statutLogement(parcelleId, n) != statut) ok = await changerStatut(Logements.id(parcelleId, n), statut) && ok;
+    }
+    return ok;
+  }
+
+  Future<bool> _repartirSurLogements(String parcelleId) async {
+    final etat = _etats[parcelleId];
+    if (etat == null) return true;
+    for (var n = 1; n <= nbLogements(parcelleId); n++) {
+      if (_etats.containsKey(Logements.id(parcelleId, n))) continue;
+      if (!await changerStatut(Logements.id(parcelleId, n), etat.statut)) return false;
+    }
+    return changerStatut(parcelleId, Statut.nonVisite);
+  }
+
+  /// Corrige le nombre de logements de la parcelle (1 = une maison). Gardé
+  /// d'une campagne à l'autre et partagé avec les autres téléphones, comme
+  /// les mémos. Un immeuble qui redevient une maison prend le statut de ses
+  /// logements.
+  Future<bool> changerNbLogements(String parcelleId, int nombre) async {
+    if (!_parId.containsKey(parcelleId) || !Logements.estPossible(parcelleId)) return false;
+    nombre = nombre.clamp(1, Logements.maximum);
+    if (nombre == nbLogements(parcelleId)) return true;
+    final statutAvant = statutDe(parcelleId);
+    final avant = _logementsCorriges[parcelleId];
+    final corrige = nombre == (logements.parParcelle[parcelleId] ?? 1) ? null : nombre;
+    _appliquerLogements(parcelleId, corrige);
+    notifyListeners();
+    final quand = _horloge().toUtc();
+    try {
+      await _repo.enregistrerMemos(parcelleId, memosDe(parcelleId), quand, logements: corrige);
+      _datesMemos[parcelleId] = quand;
+      _signaler([_changementFiche(parcelleId, quand)]);
+    } catch (e) {
+      _appliquerLogements(parcelleId, avant);
+      _derniereErreur = 'Le nombre de logements n\'a pas pu être enregistré. Réessayez.';
+      Journal.instance.ajouter('Échec d\'enregistrement des logements de $parcelleId : $e');
+      notifyListeners();
+      return false;
+    }
+    if (nombre == 1 && statutAvant != Statut.nonVisite && _etats[parcelleId] == null) {
+      return changerStatut(parcelleId, statutAvant);
+    }
+    return true;
+  }
+
+  void _appliquerLogements(String parcelleId, int? corrige) {
+    if (corrige == null) {
+      _logementsCorriges.remove(parcelleId);
+    } else {
+      _logementsCorriges[parcelleId] = corrige;
+    }
+  }
+
+  /// Mémos et nombre de logements corrigé de la parcelle, pour les autres téléphones.
+  Changement _changementFiche(String parcelleId, DateTime quand) => Changement.memos(
+    parcelleId: parcelleId,
+    memos: memosDe(parcelleId),
+    logements: _logementsCorriges[parcelleId],
+    t: quand.millisecondsSinceEpoch,
+  );
 
   /// L'état enregistré (statut et date), ou `null` si non visitée.
   EtatParcelle? etatDe(String parcelleId) => _etats[parcelleId];
@@ -202,18 +330,29 @@ class TourneeController extends ChangeNotifier {
   }
 
   /// Avancement de ma tournée (ou de toute la carte si aucune n'est choisie).
-  Avancement get avancement => Avancement.calculer(
-    nbParcelles: _maTournee == null ? jeu.parcelles.length : nbMaisonsDe(_maTournee!),
-    statuts: [
-      for (final e in _etats.entries)
-        if (_parId.containsKey(e.key) && estDansMaTournee(e.key)) e.value.statut,
-    ],
-  );
+  /// Chaque logement d'un immeuble compte pour un.
+  Avancement get avancement {
+    var nombre = 0;
+    final statuts = <Statut>[];
+    for (final p in jeu.parcelles) {
+      if (!estDansMaTournee(p.id)) continue;
+      if (estImmeuble(p.id)) {
+        final liste = statutsLogements(p.id);
+        nombre += liste.length;
+        statuts.addAll(liste);
+      } else {
+        nombre++;
+        if (_etats[p.id] case final e?) statuts.add(e.statut);
+      }
+    }
+    return Avancement.calculer(nbParcelles: nombre, statuts: statuts);
+  }
 
   /// Change le statut d'une parcelle et l'enregistre immédiatement (F2, F3, F4).
   /// Renvoie `false` si l'enregistrement a échoué (l'ancien statut est remis).
+  /// [parcelleId] peut aussi être l'identifiant d'un logement (voir [Logements.id]).
   Future<bool> changerStatut(String parcelleId, Statut statut) async {
-    if (!_parId.containsKey(parcelleId)) return false;
+    if (!_idConnu(parcelleId)) return false;
     final ancien = _etats[parcelleId];
     final nouveau = EtatParcelle(parcelleId: parcelleId, statut: statut, modifieLe: _horloge().toUtc());
     _appliquer(parcelleId, nouveau);
@@ -259,9 +398,9 @@ class TourneeController extends ChangeNotifier {
     notifyListeners();
     final quand = _horloge().toUtc();
     try {
-      await _repo.enregistrerMemos(parcelleId, apres, quand);
+      await _repo.enregistrerMemos(parcelleId, apres, quand, logements: _logementsCorriges[parcelleId]);
       _datesMemos[parcelleId] = quand;
-      _signaler([Changement.memos(parcelleId: parcelleId, memos: apres, t: quand.millisecondsSinceEpoch)]);
+      _signaler([_changementFiche(parcelleId, quand)]);
       return true;
     } catch (e) {
       _appliquerMemos(parcelleId, avant);
@@ -301,9 +440,20 @@ class TourneeController extends ChangeNotifier {
   ({int annee, Statut statut})? statutPrecedent(String parcelleId) {
     if (_archives.isEmpty) return null;
     final derniere = _archives.first;
-    final statut = derniere.statuts[parcelleId];
+    var statut = derniere.statuts[parcelleId];
+    // Immeuble suivi logement par logement l'an dernier : son statut d'ensemble.
+    if (statut == null && estImmeuble(parcelleId)) {
+      final logements = [
+        for (var n = 1; n <= nbLogements(parcelleId); n++) derniere.statuts[Logements.id(parcelleId, n)] ?? Statut.nonVisite,
+      ];
+      if (logements.any((s) => s != Statut.nonVisite)) statut = Logements.statutImmeuble(logements);
+    }
     return statut == null ? null : (annee: derniere.annee, statut: statut);
   }
+
+  /// Statut du logement lors de la dernière campagne terminée, ou `null`.
+  Statut? statutPrecedentLogement(String parcelleId, int numero) =>
+      _archives.isEmpty ? null : _archives.first.statuts[Logements.id(parcelleId, numero)];
 
   /// Termine la campagne en cours et en commence une nouvelle pour [annee] :
   /// les statuts sont archivés (consultables : « en 2026 : acheté »), puis
@@ -364,6 +514,7 @@ class TourneeController extends ChangeNotifier {
     campagne: _campagne,
     maintenant: maintenant,
     memos: _memos,
+    logements: _logementsCorriges,
   );
 
   Future<void> noterExport(DateTime quand) async {
@@ -416,7 +567,11 @@ class TourneeController extends ChangeNotifier {
     final memos = resultat.memos;
     if (memos != null) {
       final quand = _horloge().toUtc();
-      await _repo.remplacerMemos(memos, quand);
+      final corriges = resultat.logements ?? const <String, int>{};
+      await _repo.remplacerMemos(memos, quand, logements: corriges);
+      _logementsCorriges
+        ..clear()
+        ..addAll(corriges);
       _memos
         ..clear()
         ..addAll({
@@ -425,7 +580,7 @@ class TourneeController extends ChangeNotifier {
         });
       _datesMemos
         ..clear()
-        ..addAll({for (final id in _memos.keys) id: quand});
+        ..addAll({for (final id in {..._memos.keys, ...corriges.keys}) id: quand});
     }
   }
 
@@ -453,10 +608,9 @@ class TourneeController extends ChangeNotifier {
   List<Changement> toutPourSynchro() => [
     if (_campagne != null)
       for (final e in _etats.values)
-        if (_parId.containsKey(e.parcelleId)) _changementStatut(e),
-    for (final MapEntry(key: id, value: m) in _memos.entries)
-      if (_parId.containsKey(id))
-        Changement.memos(parcelleId: id, memos: m, t: (_datesMemos[id] ?? DateTime.utc(2000)).millisecondsSinceEpoch),
+        if (_idConnu(e.parcelleId)) _changementStatut(e),
+    for (final id in {..._memos.keys, ..._logementsCorriges.keys})
+      if (_parId.containsKey(id)) _changementFiche(id, _datesMemos[id] ?? DateTime.utc(2000)),
   ];
 
   /// Date (ms) de ce que ce téléphone connaît pour ce changement, ou `null`.
@@ -472,7 +626,7 @@ class TourneeController extends ChangeNotifier {
   Future<void> appliquerDistants(List<Changement> changements) async {
     var modifie = false;
     for (final c in changements) {
-      if (!_parId.containsKey(c.parcelleId)) continue;
+      if (!_idConnu(c.parcelleId)) continue;
       switch (c.type) {
         case TypeChangement.statut:
           final statut = c.statut;
@@ -482,9 +636,11 @@ class TourneeController extends ChangeNotifier {
           _appliquer(c.parcelleId, etat);
           if (_selectionId == c.parcelleId && !_filtre.garde(statut)) _selectionId = null;
         case TypeChangement.memos:
-          await _repo.enregistrerMemos(c.parcelleId, c.memos, c.date);
+          if (!_parId.containsKey(c.parcelleId)) continue;
+          await _repo.enregistrerMemos(c.parcelleId, c.memos, c.date, logements: c.logements);
           _appliquerMemos(c.parcelleId, c.memos);
-          if (c.memos.isEmpty) {
+          _appliquerLogements(c.parcelleId, c.logements);
+          if (c.memos.isEmpty && c.logements == null) {
             _datesMemos.remove(c.parcelleId);
           } else {
             _datesMemos[c.parcelleId] = c.date;

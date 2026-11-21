@@ -78,3 +78,4 @@ Point d'arrêt : **13 novembre 2026**. Le MVP est validé et en production : c'e
 - **Quatre `git stash`** contiennent des restes de Google Drive sans valeur : on peut les supprimer avec `git stash clear`.
 - Les **contours des tournées** viennent des fichiers KML « Tournée n°X.kml » : il faut tous les repasser ensemble au script (voir le [tuto](AJOUTER_UNE_TOURNEE.md)).
 - Les **données du cadastre** se regénèrent avec `tool/preparer_donnees.dart`, de préférence entre deux campagnes.
+- Les **logements des immeubles** (`assets/data/logements.json`, d'après la BD TOPO de l'IGN) se regénèrent ensuite avec `dart run tool/preparer_logements.dart`. Dans l'app, chaque logement a son statut (identifiant « parcelle~numéro ») ; le nombre corrigé par les pompiers voyage avec les mémos (« logements=8 »), sans changement sur le serveur.

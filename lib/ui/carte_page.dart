@@ -18,6 +18,7 @@ import 'conseil_installation.dart';
 import 'couche_parcelles.dart';
 import 'couche_position.dart';
 import 'menu_page.dart';
+import 'panneau_immeuble.dart';
 import 'panneau_statut.dart';
 import 'recherche_page.dart';
 
@@ -102,10 +103,12 @@ class _CartePageState extends State<CartePage> {
         final points = [
           for (final s in secteurs) ...[s.emprise.sudOuest, s.emprise.nordEst],
         ];
-        _carte.fitCamera(CameraFit.bounds(
-          bounds: LatLngBounds.fromPoints(points),
-          padding: const EdgeInsets.fromLTRB(16, 100, 16, 30),
-        ));
+        _carte.fitCamera(
+          CameraFit.bounds(
+            bounds: LatLngBounds.fromPoints(points),
+            padding: const EdgeInsets.fromLTRB(16, 100, 16, 30),
+          ),
+        );
       }
     }
     final t = _controller.maTournee;
@@ -235,7 +238,7 @@ class _CartePageState extends State<CartePage> {
                   alignment: AttributionAlignment.bottomLeft,
                   attributions: [
                     const TextSourceAttribution('Contributeurs OpenStreetMap'),
-                    for (final source in jeu.sources) TextSourceAttribution(source),
+                    for (final source in _controller.sources) TextSourceAttribution(source),
                   ],
                 ),
               ],
@@ -306,6 +309,12 @@ class _CartePageState extends State<CartePage> {
                     ),
                     child: selection == null
                         ? const SizedBox.shrink()
+                        : _controller.estImmeuble(selection.id)
+                        ? PanneauImmeuble(
+                            key: ValueKey('immeuble-${selection.id}'),
+                            controller: _controller,
+                            parcelle: selection,
+                          )
                         : PanneauStatut(key: ValueKey(selection.id), controller: _controller, parcelle: selection),
                   );
                 },

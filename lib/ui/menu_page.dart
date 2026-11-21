@@ -332,7 +332,7 @@ class MenuPage extends StatelessWidget {
               ListTile(
                 leading: const Icon(Icons.info_outline),
                 title: const Text('Sources des données'),
-                subtitle: Text(['Fond de carte : contributeurs OpenStreetMap', ...controller.jeu.sources].join('\n')),
+                subtitle: Text(['Fond de carte : contributeurs OpenStreetMap', ...controller.sources].join('\n')),
               ),
             ],
           );

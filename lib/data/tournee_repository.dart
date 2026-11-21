@@ -17,7 +17,8 @@ import '../models/statut.dart';
 /// - `meta`  : `"campagne"` → `{"debut", "versionBatiments", "annee"}` ;
 ///   `"maTournee"` → `{"n"}` (numéro de la tournée choisie) ;
 ///   `"dernierExport"` → `{"t"}` ; `"sauvegardeAvantImport"` → `{"json"}`.
-/// - `memos` : id de la parcelle → `{"m": [noms des mémos], "t": date en ms}`.
+/// - `memos` : id de la parcelle → `{"m": [noms des mémos], "t": date en ms,
+///   "l": nombre de logements corrigé (facultatif)}`.
 ///   Gardés d'une campagne à l'autre. Absence = aucun mémo.
 /// - `archives` : année → campagne terminée (statut de chaque parcelle).
 /// - `synchro`, `synchroAttente`, `synchroVersions` : synchronisation entre
@@ -168,23 +169,43 @@ class TourneeRepository {
           if (e.value['t'] case final int t) e.key: DateTime.fromMillisecondsSinceEpoch(t, isUtc: true),
       };
 
-  /// Enregistre les mémos d'une parcelle ; aucun mémo supprime l'enregistrement.
-  Future<void> enregistrerMemos(String parcelleId, Set<Memo> memos, DateTime quand) async {
+  /// Nombre de logements corrigé par les pompiers, par parcelle (champ `l`).
+  Future<Map<String, int>> lireNbLogements() async => {
+        for (final e in await _memos.find(_db))
+          if (e.value['l'] case final int l) e.key: l,
+      };
+
+  /// Enregistre les mémos d'une parcelle et son nombre de logements corrigé
+  /// ([logements], `null` = celui de la carte) ; s'il n'y a ni l'un ni
+  /// l'autre, l'enregistrement est supprimé.
+  Future<void> enregistrerMemos(String parcelleId, Set<Memo> memos, DateTime quand, {int? logements}) async {
     final ref = _memos.record(parcelleId);
-    if (memos.isEmpty) {
+    if (memos.isEmpty && logements == null) {
       await ref.delete(_db);
     } else {
-      await ref.put(_db, {'m': Memo.versNoms(memos), 't': quand.millisecondsSinceEpoch});
+      await ref.put(_db, _fiche(memos, quand, logements));
     }
   }
 
-  /// Remplace tous les mémos d'un coup, en une seule transaction (import).
-  Future<void> remplacerMemos(Map<String, Set<Memo>> memos, DateTime quand) async {
+  static Map<String, Object> _fiche(Set<Memo> memos, DateTime quand, int? logements) => {
+        'm': Memo.versNoms(memos),
+        't': quand.millisecondsSinceEpoch,
+        'l': ?logements,
+      };
+
+  /// Remplace tous les mémos (et nombres de logements corrigés) d'un coup,
+  /// en une seule transaction (import).
+  Future<void> remplacerMemos(
+    Map<String, Set<Memo>> memos,
+    DateTime quand, {
+    Map<String, int> logements = const {},
+  }) async {
     await _db.transaction((txn) async {
       await _memos.delete(txn);
-      for (final MapEntry(key: id, value: m) in memos.entries) {
-        if (m.isEmpty) continue;
-        await _memos.record(id).put(txn, {'m': Memo.versNoms(m), 't': quand.millisecondsSinceEpoch});
+      for (final id in {...memos.keys, ...logements.keys}) {
+        final m = memos[id] ?? const <Memo>{};
+        if (m.isEmpty && logements[id] == null) continue;
+        await _memos.record(id).put(txn, _fiche(m, quand, logements[id]));
       }
     });
   }
