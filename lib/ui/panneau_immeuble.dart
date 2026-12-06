@@ -54,6 +54,9 @@ class _PanneauImmeubleState extends State<PanneauImmeuble> {
     setState(() => _numero = _numero.clamp(1, _c.nbLogements(_id)));
   }
 
+  void _ecrireMessage(int numero) =>
+      ouvrirFeuilleMemos(context, _c, Logements.id(_id, numero), titre: 'logement n°$numero', etiquettes: false);
+
   Future<void> _toutLImmeuble(Statut statut) async {
     final nb = _c.nbLogements(_id);
     final ok = await showDialog<bool>(
@@ -84,6 +87,9 @@ class _PanneauImmeubleState extends State<PanneauImmeuble> {
     final actuel = _c.statutLogement(_id, numero);
     final resume = _c.resumeImmeuble(_id);
     final memos = _c.memosDe(_id);
+    final message = _c.texteDe(_id);
+    final idLogement = Logements.id(_id, numero);
+    final messageLogement = _c.texteDe(idLogement);
     final precedent = _c.statutPrecedentLogement(_id, numero);
 
     return Material(
@@ -175,6 +181,11 @@ class _PanneauImmeubleState extends State<PanneauImmeuble> {
                   ),
                 ],
               ),
+              if (message.isNotEmpty)
+                LigneMessage(
+                  texte: message,
+                  onTap: () => ouvrirFeuilleMemos(context, _c, _id, titre: parcelle.adresse),
+                ),
               // Une case par logement, de la couleur de son statut.
               ConstrainedBox(
                 constraints: const BoxConstraints(maxHeight: 104),
@@ -189,29 +200,42 @@ class _PanneauImmeubleState extends State<PanneauImmeuble> {
                           numero: n,
                           statut: _c.statutLogement(_id, n),
                           choisi: n == numero,
+                          message: _c.texteDe(Logements.id(_id, n)).isNotEmpty,
                           onTap: () => setState(() => _numero = n),
                         ),
                     ],
                   ),
                 ),
               ),
-              Padding(
-                padding: const EdgeInsets.only(top: 6, bottom: 4),
-                child: Text.rich(
-                  TextSpan(
-                    children: [
+              // Logement choisi : statut, et son message écrit.
+              Row(
+                children: [
+                  Expanded(
+                    child: Text.rich(
                       TextSpan(
-                        text: 'Logement n°$numero',
-                        style: const TextStyle(fontWeight: FontWeight.bold),
+                        children: [
+                          TextSpan(
+                            text: 'Logement n°$numero',
+                            style: const TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                          TextSpan(text: ' : ${actuel.libelle}'),
+                          if (precedent != null)
+                            TextSpan(text: ' · en ${_c.archives.first.annee} : ${precedent.libelle}', style: discret),
+                        ],
                       ),
-                      TextSpan(text: ' : ${actuel.libelle}'),
-                      if (precedent != null)
-                        TextSpan(text: ' · en ${_c.archives.first.annee} : ${precedent.libelle}', style: discret),
-                    ],
+                      key: const Key('logement-choisi'),
+                    ),
                   ),
-                  key: const Key('logement-choisi'),
-                ),
+                  TextButton.icon(
+                    key: const Key('bouton-message-logement'),
+                    icon: const Icon(Icons.chat_bubble_outline, size: 18),
+                    label: const Text('Message'),
+                    onPressed: () => _ecrireMessage(numero),
+                  ),
+                ],
               ),
+              if (messageLogement.isNotEmpty) LigneMessage(texte: messageLogement, onTap: () => _ecrireMessage(numero)),
+              const SizedBox(height: 4),
               Padding(
                 padding: const EdgeInsets.only(right: 12),
                 child: Row(
@@ -287,11 +311,20 @@ class _PanneauImmeubleState extends State<PanneauImmeuble> {
 
 /// Case d'un logement : son numéro, sur la couleur de son statut.
 class _CaseLogement extends StatelessWidget {
-  const _CaseLogement({required this.numero, required this.statut, required this.choisi, required this.onTap});
+  const _CaseLogement({
+    required this.numero,
+    required this.statut,
+    required this.choisi,
+    required this.message,
+    required this.onTap,
+  });
 
   final int numero;
   final Statut statut;
   final bool choisi;
+
+  /// Le logement a un message écrit (petit point en haut à droite).
+  final bool message;
   final VoidCallback onTap;
 
   @override
@@ -300,7 +333,7 @@ class _CaseLogement extends StatelessWidget {
     return Semantics(
       button: true,
       selected: choisi,
-      label: 'Logement $numero : ${statut.libelle}',
+      label: 'Logement $numero : ${statut.libelle}${message ? ', avec un message' : ''}',
       child: InkWell(
         key: Key('logement-$numero'),
         onTap: onTap,
@@ -317,13 +350,35 @@ class _CaseLogement extends StatelessWidget {
               width: choisi ? 3 : 1.5,
             ),
           ),
-          child: Text(
-            '$numero',
-            style: TextStyle(
-              fontWeight: FontWeight.bold,
-              fontSize: 16,
-              color: nonVisite ? const Color(0xFF424242) : Colors.white,
-            ),
+          child: Stack(
+            children: [
+              Center(
+                child: Text(
+                  '$numero',
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 16,
+                    color: nonVisite ? const Color(0xFF424242) : Colors.white,
+                  ),
+                ),
+              ),
+              // Dans le coin de la case (une case du haut ne doit pas être coupée).
+              if (message)
+                Positioned(
+                  top: 2,
+                  right: 2,
+                  child: Container(
+                    key: Key('point-message-$numero'),
+                    width: 10,
+                    height: 10,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF1565C0),
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white, width: 1.5),
+                    ),
+                  ),
+                ),
+            ],
           ),
         ),
       ),

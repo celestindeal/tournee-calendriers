@@ -45,6 +45,8 @@ void main() {
       await laisserFinir(tester);
       expect(controller.memosDe('a'), {Memo.chien, Memo.jeudi});
 
+      await tester.ensureVisible(find.text('Terminé'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Terminé'));
       await tester.pumpAndSettle();
       expect(find.text('Chien'), findsOneWidget);

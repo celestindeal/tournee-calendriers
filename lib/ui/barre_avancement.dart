@@ -232,6 +232,8 @@ Future<void> afficherDetailAvancement(BuildContext context, TourneeController co
       final theme = Theme.of(context);
       final tournee = controller.maTournee;
       String pc(int n) => a.total <= 0 ? '' : ' (${n * 100 ~/ a.total} %)';
+      // Part des maisons faites (achetées + refus).
+      String pcFaites(int n) => a.faits <= 0 ? '' : ' (${n * 100 ~/ a.faits} % des faites)';
       Widget ligne(Color? couleur, String libelle, String valeur, {bool gras = false, Key? key}) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 5),
         child: Row(
@@ -254,7 +256,8 @@ Future<void> afficherDetailAvancement(BuildContext context, TourneeController co
         ),
       );
       return SafeArea(
-        child: Padding(
+        // Défile si l'écran est petit (la feuille fait au plus 9/16 de l'écran).
+        child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -273,13 +276,28 @@ Future<void> afficherDetailAvancement(BuildContext context, TourneeController co
                 '${a.faits}${pc(a.faits)}',
                 key: const Key('detail-faites'),
               ),
-              ligne(Statut.aRepasser.couleur, 'À repasser', '${a.aRepasser}'),
-              ligne(
-                _grisReste,
-                'Pas encore visitées',
-                '${a.nonVisites}',
-                key: const Key('detail-non-visitees'),
+              // Le détail des faites : combien ont acheté, combien ont refusé.
+              Padding(
+                padding: const EdgeInsets.only(left: 24),
+                child: Column(
+                  children: [
+                    ligne(
+                      Statut.achete.couleur,
+                      'dont achetées',
+                      '${a.achetes}${pcFaites(a.achetes)}',
+                      key: const Key('detail-achetees'),
+                    ),
+                    ligne(
+                      Statut.refus.couleur,
+                      'dont refus',
+                      '${a.refus}${pcFaites(a.refus)}',
+                      key: const Key('detail-refus'),
+                    ),
+                  ],
+                ),
               ),
+              ligne(Statut.aRepasser.couleur, 'À repasser', '${a.aRepasser}'),
+              ligne(_grisReste, 'Pas encore visitées', '${a.nonVisites}', key: const Key('detail-non-visitees')),
               const Divider(),
               ligne(
                 null,

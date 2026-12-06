@@ -8,8 +8,9 @@ enum GroupeMemo {
   final String titre;
 }
 
-/// Mémo rapide sur une maison. Des étiquettes à cocher, pas de texte libre
-/// (RGPD, cahier des charges §8).
+/// Mémo rapide sur une maison : des étiquettes à cocher. Depuis décembre 2026,
+/// un message écrit peut s'y ajouter (choix de l'utilisateur, à la place de la
+/// règle « pas de texte libre » du cahier des charges §8).
 ///
 /// ⚠️ Le nom de chaque valeur (`chien`, `soir`…) est écrit dans la base de
 /// l'iPhone et dans les exports : ne jamais le renommer sans migration.

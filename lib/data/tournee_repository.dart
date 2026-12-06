@@ -19,7 +19,8 @@ import '../models/statut.dart';
 ///   `"dernierExport"` → `{"t"}` ; `"sauvegardeAvantImport"` → `{"json"}`.
 /// - `memos` : id de la parcelle → `{"m": [noms des mémos], "t": date en ms,
 ///   "l": nombre de logements corrigé, "f": parcelle principale si celle-ci
-///   lui est rattachée par une fusion (facultatifs)}`.
+///   lui est rattachée par une fusion, "x": message écrit (facultatifs)}`.
+///   Un logement d'immeuble (« parcelle~3 ») peut avoir sa fiche (message).
 ///   Gardés d'une campagne à l'autre. Absence = aucun mémo.
 /// - `archives` : année → campagne terminée (statut de chaque parcelle).
 /// - `synchro`, `synchroAttente`, `synchroVersions` : synchronisation entre
@@ -166,21 +167,27 @@ class TourneeRepository {
 
   /// Date de la dernière modification des mémos de chaque parcelle.
   Future<Map<String, DateTime>> lireDatesMemos() async => {
-        for (final e in await _memos.find(_db))
-          if (e.value['t'] case final int t) e.key: DateTime.fromMillisecondsSinceEpoch(t, isUtc: true),
-      };
+    for (final e in await _memos.find(_db))
+      if (e.value['t'] case final int t) e.key: DateTime.fromMillisecondsSinceEpoch(t, isUtc: true),
+  };
 
   /// Nombre de logements corrigé par les pompiers, par parcelle (champ `l`).
   Future<Map<String, int>> lireNbLogements() async => {
-        for (final e in await _memos.find(_db))
-          if (e.value['l'] case final int l) e.key: l,
-      };
+    for (final e in await _memos.find(_db))
+      if (e.value['l'] case final int l) e.key: l,
+  };
 
   /// Fusions de parcelles : parcelle rattachée → parcelle principale (champ `f`).
   Future<Map<String, String>> lireFusions() async => {
-        for (final e in await _memos.find(_db))
-          if (e.value['f'] case final String f) e.key: f,
-      };
+    for (final e in await _memos.find(_db))
+      if (e.value['f'] case final String f) e.key: f,
+  };
+
+  /// Message écrit de chaque parcelle ou logement (champ `x`).
+  Future<Map<String, String>> lireTextes() async => {
+    for (final e in await _memos.find(_db))
+      if (e.value['x'] case final String x when x.isNotEmpty) e.key: x,
+  };
 
   /// Enregistre la fiche d'une parcelle : ses mémos, son nombre de logements
   /// corrigé ([logements], `null` = celui de la carte) et la parcelle à
@@ -191,21 +198,26 @@ class TourneeRepository {
     DateTime quand, {
     int? logements,
     String? fusion,
+    String? texte,
   }) async {
     final ref = _memos.record(parcelleId);
-    if (memos.isEmpty && logements == null && fusion == null) {
+    if (_vide(memos, logements, fusion, texte)) {
       await ref.delete(_db);
     } else {
-      await ref.put(_db, _fiche(memos, quand, logements, fusion));
+      await ref.put(_db, _fiche(memos, quand, logements, fusion, texte));
     }
   }
 
-  static Map<String, Object> _fiche(Set<Memo> memos, DateTime quand, int? logements, String? fusion) => {
-        'm': Memo.versNoms(memos),
-        't': quand.millisecondsSinceEpoch,
-        'l': ?logements,
-        'f': ?fusion,
-      };
+  static bool _vide(Set<Memo> memos, int? logements, String? fusion, String? texte) =>
+      memos.isEmpty && logements == null && fusion == null && (texte == null || texte.isEmpty);
+
+  static Map<String, Object> _fiche(Set<Memo> memos, DateTime quand, int? logements, String? fusion, String? texte) => {
+    'm': Memo.versNoms(memos),
+    't': quand.millisecondsSinceEpoch,
+    'l': ?logements,
+    'f': ?fusion,
+    if (texte != null && texte.isNotEmpty) 'x': texte,
+  };
 
   /// Remplace tous les mémos (et nombres de logements corrigés) d'un coup,
   /// en une seule transaction (import).
@@ -214,13 +226,14 @@ class TourneeRepository {
     DateTime quand, {
     Map<String, int> logements = const {},
     Map<String, String> fusions = const {},
+    Map<String, String> textes = const {},
   }) async {
     await _db.transaction((txn) async {
       await _memos.delete(txn);
-      for (final id in {...memos.keys, ...logements.keys, ...fusions.keys}) {
+      for (final id in {...memos.keys, ...logements.keys, ...fusions.keys, ...textes.keys}) {
         final m = memos[id] ?? const <Memo>{};
-        if (m.isEmpty && logements[id] == null && fusions[id] == null) continue;
-        await _memos.record(id).put(txn, _fiche(m, quand, logements[id], fusions[id]));
+        if (_vide(m, logements[id], fusions[id], textes[id])) continue;
+        await _memos.record(id).put(txn, _fiche(m, quand, logements[id], fusions[id], textes[id]));
       }
     });
   }
@@ -229,9 +242,8 @@ class TourneeRepository {
 
   /// Les campagnes archivées, de la plus récente à la plus ancienne.
   Future<List<ArchiveCampagne>> lireArchives() async {
-    final archives = [
-      for (final e in await _archives.find(_db)) ?ArchiveCampagne.depuisStockage(e.value),
-    ]..sort((a, b) => b.annee.compareTo(a.annee));
+    final archives = [for (final e in await _archives.find(_db)) ?ArchiveCampagne.depuisStockage(e.value)]
+      ..sort((a, b) => b.annee.compareTo(a.annee));
     return archives;
   }
 
@@ -260,8 +272,8 @@ class TourneeRepository {
 
   /// Changements pas encore envoyés au serveur (clé du changement → JSON).
   Future<Map<String, Map<String, Object?>>> lireAttente() async => {
-        for (final e in await _attente.find(_db)) e.key: e.value,
-      };
+    for (final e in await _attente.find(_db)) e.key: e.value,
+  };
 
   Future<void> mettreEnAttente(String cle, Map<String, Object?> changement) =>
       _attente.record(cle).put(_db, changement);
@@ -277,9 +289,9 @@ class TourneeRepository {
 
   /// Date (ms) de la dernière version connue de chaque statut / mémo.
   Future<Map<String, int>> lireVersions() async => {
-        for (final e in await _versions.find(_db))
-          if (e.value['t'] case final int t) e.key: t,
-      };
+    for (final e in await _versions.find(_db))
+      if (e.value['t'] case final int t) e.key: t,
+  };
 
   Future<void> ecrireVersions(Map<String, int> versions) async {
     await _db.transaction((txn) async {

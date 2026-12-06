@@ -39,6 +39,7 @@ class PanneauStatut extends StatelessWidget {
     final discret = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
     final actuel = controller.statutDe(parcelle.id);
     final memos = controller.memosDe(parcelle.id);
+    final message = controller.texteDe(parcelle.id);
     final precedent = controller.statutPrecedent(parcelle.id);
 
     return Material(
@@ -134,7 +135,7 @@ class PanneauStatut extends StatelessWidget {
                           ),
                         if (memos.isNotEmpty)
                           PucesMemos(memos: memos)
-                        else if (precedent == null)
+                        else if (precedent == null && message.isEmpty)
                           Text('Aucun mémo', style: discret),
                       ],
                     ),
@@ -147,6 +148,11 @@ class PanneauStatut extends StatelessWidget {
                   ),
                 ],
               ),
+              if (message.isNotEmpty)
+                LigneMessage(
+                  texte: message,
+                  onTap: () => ouvrirFeuilleMemos(context, controller, parcelle.id, titre: parcelle.adresse),
+                ),
               const SizedBox(height: 4),
               Padding(
                 padding: const EdgeInsets.only(right: 12),

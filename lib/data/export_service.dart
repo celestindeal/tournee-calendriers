@@ -16,7 +16,12 @@ class ResultatImport {
     this.memos,
     this.logements,
     this.fusions,
+    this.textes,
   });
+
+  /// Messages écrits (parcelles et logements), ou `null` si le fichier n'en
+  /// parle pas (export antérieur aux messages).
+  final Map<String, String>? textes;
 
   /// États à importer (parcelles connues uniquement, sans « non visité »).
   final List<EtatParcelle> etats;
@@ -72,6 +77,7 @@ class ExportService {
     Map<String, Set<Memo>> memos = const {},
     Map<String, int> logements = const {},
     Map<String, String> fusions = const {},
+    Map<String, String> textes = const {},
   }) {
     final liste = etats.where((e) => e.statut != Statut.nonVisite).toList()
       ..sort((a, b) => a.parcelleId.compareTo(b.parcelleId));
@@ -93,6 +99,9 @@ class ExportService {
       ],
       'fusions': [
         for (final id in fusions.keys.toList()..sort()) {'id': id, 'p': fusions[id]},
+      ],
+      'textes': [
+        for (final id in textes.keys.toList()..sort()) {'id': id, 'x': textes[id]},
       ],
     });
   }
@@ -134,10 +143,11 @@ class ExportService {
       final etat = EtatParcelle.depuisStockage(id, {'s': e['s'], 't': e['t']});
       if (etat == null) throw const FormatException(_abime);
       final cible = idsConnus == null
-          ? correspondances[id] ?? id // restauration : tout est gardé
+          ? correspondances[id] ??
+                id // restauration : tout est gardé
           : idsConnus.contains(id) || _logementConnu(id, idsConnus)
-              ? id
-              : correspondances[id];
+          ? id
+          : correspondances[id];
       if (cible == null) {
         ignores++;
         continue;
@@ -157,8 +167,8 @@ class ExportService {
         final cible = idsConnus == null
             ? correspondances[id] ?? id
             : idsConnus.contains(id)
-                ? id
-                : correspondances[id];
+            ? id
+            : correspondances[id];
         if (cible == null) continue;
         final lus = Memo.depuisNoms(e['m'] as List);
         if (lus.isNotEmpty) memos.putIfAbsent(cible, () => {}).addAll(lus);
@@ -192,6 +202,20 @@ class ExportService {
       }
     }
 
+    // Messages écrits (absents des exports faits avant les messages).
+    Map<String, String>? textes;
+    final listeTextes = json['textes'];
+    if (listeTextes is List) {
+      textes = {};
+      for (final e in listeTextes) {
+        if (e is! Map || e['id'] is! String || e['x'] is! String) throw const FormatException(_abime);
+        final id = e['id'] as String;
+        if (idsConnus != null && !idsConnus.contains(id) && !_logementConnu(id, idsConnus)) continue;
+        final x = e['x'] as String;
+        if (x.isNotEmpty) textes[id] = x;
+      }
+    }
+
     final exporteLe = json['exporteLe'];
     return ResultatImport(
       etats: [for (final l in parId.values) EtatParcelle.lePlusParlant(l)],
@@ -201,6 +225,7 @@ class ExportService {
       memos: memos,
       logements: logements,
       fusions: fusions,
+      textes: textes,
     );
   }
 }

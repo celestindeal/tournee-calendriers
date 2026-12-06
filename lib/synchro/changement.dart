@@ -16,11 +16,14 @@ class Changement {
   /// versions de l'app qui ne le connaissent pas l'ignorent).
   /// [fusion] : parcelle principale à laquelle celle-ci est rattachée,
   /// ajoutée en « fusion=422340000B1353 ».
+  /// [texte] : message écrit par les pompiers, toujours en dernier
+  /// (« texte=Code portail 1234 ») car il peut contenir des virgules.
   Changement.memos({
     required this.parcelleId,
     required Set<Memo> memos,
     int? logements,
     String? fusion,
+    String? texte,
     required this.t,
   }) : type = TypeChangement.memos,
        campagne = null,
@@ -28,10 +31,16 @@ class Changement {
          ...Memo.versNoms(memos),
          if (logements != null) '$_prefixeLogements$logements',
          if (fusion != null) '$_prefixeFusion$fusion',
+         if (texte != null && texte.isNotEmpty) '$_prefixeTexte$texte',
        ].join(',');
 
   static const _prefixeLogements = 'logements=';
   static const _prefixeFusion = 'fusion=';
+  static const _prefixeTexte = 'texte=';
+
+  /// Longueur maximale d'un message : avec les mémos, le nombre de logements
+  /// et la fusion, la fiche tient dans les 300 caractères du serveur.
+  static const texteMax = 140;
 
   const Changement._(this.type, this.parcelleId, this.campagne, this.valeur, this.t);
 
@@ -53,7 +62,29 @@ class Changement {
   /// Statut, ou `null` si le nom est inconnu (version plus récente de l'app).
   Statut? get statut => type == TypeChangement.statut ? Statut.depuisNom(valeur) : null;
 
-  Set<Memo> get memos => valeur.isEmpty ? <Memo>{} : Memo.depuisNoms(valeur.split(','));
+  Set<Memo> get memos => _tete.isEmpty ? <Memo>{} : Memo.depuisNoms(_tete.split(','));
+
+  /// Message écrit (mémos seulement), ou `null`.
+  String? get texte {
+    final i = _debutTexte;
+    if (type != TypeChangement.memos || i < 0) return null;
+    final t = valeur.substring(i + _prefixeTexte.length);
+    return t.isEmpty ? null : t;
+  }
+
+  /// Position de « texte=… » dans [valeur], ou -1.
+  int get _debutTexte {
+    if (valeur.startsWith(_prefixeTexte)) return 0;
+    final i = valeur.indexOf(',$_prefixeTexte');
+    return i < 0 ? -1 : i + 1;
+  }
+
+  /// [valeur] sans le message écrit.
+  String get _tete => switch (_debutTexte) {
+    < 0 => valeur,
+    0 => '',
+    final i => valeur.substring(0, i - 1),
+  };
 
   /// Nombre de logements corrigé (mémos seulement), ou `null`.
   int? get logements => switch (_morceau(_prefixeLogements)) {
@@ -69,7 +100,7 @@ class Changement {
 
   String? _morceau(String prefixe) {
     if (type != TypeChangement.memos) return null;
-    for (final morceau in valeur.split(',')) {
+    for (final morceau in _tete.split(',')) {
       if (morceau.startsWith(prefixe)) return morceau.substring(prefixe.length);
     }
     return null;

@@ -26,7 +26,11 @@ void main() {
   String pourcentages(WidgetTester tester) => texte(tester, 'compteur-pourcentages');
 
   testWidgets('affiche faites et visitées, et se met à jour', (tester) async {
-    await tester.pumpWidget(MaterialApp(home: Scaffold(body: BarreAvancement(controller: controller))));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: BarreAvancement(controller: controller)),
+      ),
+    );
     expect(compteur(tester), '0 faite · 0 visitée / 3');
     expect(pourcentages(tester), '0 % · 0 %');
     expect(find.byKey(const Key('badge-test')), findsNothing);
@@ -46,9 +50,13 @@ void main() {
       await controller.changerStatut('a', Statut.achete);
       await controller.changerStatut('b', Statut.aRepasser);
     });
-    await tester.pumpWidget(MaterialApp(
-      home: Scaffold(body: SizedBox(width: 300, child: BarreBicolore(avancement: controller.avancement))),
-    ));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(width: 300, child: BarreBicolore(avancement: controller.avancement)),
+        ),
+      ),
+    );
     final segments = find.descendant(of: find.byKey(const Key('barre-bicolore')), matching: find.byType(ColoredBox));
     final couleurs = [for (final b in tester.widgetList<ColoredBox>(segments)) b.color];
     expect(couleurs.take(2), [Statut.achete.couleur, Statut.aRepasser.couleur]);
@@ -65,7 +73,11 @@ void main() {
       await controller.changerStatut('a', Statut.achete);
       await controller.changerStatut('b', Statut.aRepasser);
     });
-    await tester.pumpWidget(MaterialApp(home: Scaffold(body: BarreAvancement(controller: controller))));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: BarreAvancement(controller: controller)),
+      ),
+    );
     final taille = tester.getSize(find.byKey(const Key('barre-bicolore')));
     expect(taille.width, greaterThan(100));
     expect(taille.height, 5);
@@ -78,7 +90,11 @@ void main() {
       await controller.changerStatut('a', Statut.achete);
       await controller.changerStatut('b', Statut.aRepasser);
     });
-    await tester.pumpWidget(MaterialApp(home: Scaffold(body: BarreAvancement(controller: controller))));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: BarreAvancement(controller: controller)),
+      ),
+    );
     await tester.tap(find.byKey(const Key('bouton-detail-avancement')));
     await tester.pumpAndSettle();
     expect(find.text('Avancement de toute la carte'), findsOneWidget);
@@ -87,25 +103,50 @@ void main() {
     expect(tester.widget<Text>(find.byKey(const Key('detail-non-visitees'))).data, '1');
   });
 
+  testWidgets('le détail sépare les maisons achetées et les refus', (tester) async {
+    await tester.runAsync(() async {
+      await controller.changerStatut('a', Statut.achete);
+      await controller.changerStatut('b', Statut.refus);
+      await controller.changerStatut('c', Statut.achete);
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: BarreAvancement(controller: controller)),
+      ),
+    );
+    await tester.tap(find.byKey(const Key('bouton-detail-avancement')));
+    await tester.pumpAndSettle();
+    String valeur(String cle) => tester.widget<Text>(find.byKey(Key(cle))).data!;
+    expect(valeur('detail-faites'), '3 (100 %)');
+    expect(valeur('detail-achetees'), '2 (66 % des faites)');
+    expect(valeur('detail-refus'), '1 (33 % des faites)');
+  });
+
   testWidgets('tient sur une ligne à la largeur d\'un iPhone, badge TEST compris', (tester) async {
     tester.view.physicalSize = const Size(375, 812);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(MaterialApp(
-      home: Scaffold(
-        body: Padding(
-          padding: const EdgeInsets.all(8),
-          child: BarreAvancement(controller: controller, onMenu: () {}, onRecherche: () {}, estTest: true),
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Padding(
+            padding: const EdgeInsets.all(8),
+            child: BarreAvancement(controller: controller, onMenu: () {}, onRecherche: () {}, estTest: true),
+          ),
         ),
       ),
-    ));
+    );
     expect(find.byKey(const Key('badge-test')), findsOneWidget);
     expect(tester.getSize(find.byType(BarreAvancement)).height, lessThan(70));
     expect(tester.takeException(), isNull);
   });
 
   testWidgets('l\'étiquette du filtre apparaît et l\'enlève', (tester) async {
-    await tester.pumpWidget(MaterialApp(home: Scaffold(body: IndicateurFiltre(controller: controller))));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: IndicateurFiltre(controller: controller)),
+      ),
+    );
     expect(find.byKey(const Key('filtre-actif')), findsNothing);
 
     controller.changerFiltre(Filtre.aRepasser);

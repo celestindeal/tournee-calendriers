@@ -157,6 +157,9 @@ class TourneeController extends ChangeNotifier {
     _fusions
       ..clear()
       ..addAll(await _repo.lireFusions());
+    _textes
+      ..clear()
+      ..addAll(await _repo.lireTextes());
     _archives = await _repo.lireArchives();
     _campagne = await _repo.lireCampagne();
     if (_campagne == null) {
@@ -214,9 +217,7 @@ class TourneeController extends ChangeNotifier {
   /// Une parcelle rattachée par une fusion a le statut de sa parcelle principale.
   Statut statutDe(String parcelleId) {
     final id = principaleDe(parcelleId);
-    return estImmeuble(id)
-        ? Logements.statutImmeuble(statutsLogements(id))
-        : _etats[id]?.statut ?? Statut.nonVisite;
+    return estImmeuble(id) ? Logements.statutImmeuble(statutsLogements(id)) : _etats[id]?.statut ?? Statut.nonVisite;
   }
 
   // --- Parcelles fusionnées -------------------------------------------------
@@ -349,6 +350,7 @@ class TourneeController extends ChangeNotifier {
       quand,
       logements: _logementsCorriges[parcelleId],
       fusion: _fusions[parcelleId],
+      texte: _textes[parcelleId],
     );
     _datesMemos[parcelleId] = quand;
     _signaler([_changementFiche(parcelleId, quand)]);
@@ -434,6 +436,7 @@ class TourneeController extends ChangeNotifier {
         quand,
         logements: corrige,
         fusion: _fusions[parcelleId],
+        texte: _textes[parcelleId],
       );
       _datesMemos[parcelleId] = quand;
       _signaler([_changementFiche(parcelleId, quand)]);
@@ -464,6 +467,7 @@ class TourneeController extends ChangeNotifier {
     memos: memosDe(parcelleId),
     logements: _logementsCorriges[parcelleId],
     fusion: _fusions[parcelleId],
+    texte: _textes[parcelleId],
     t: quand.millisecondsSinceEpoch,
   );
 
@@ -558,6 +562,7 @@ class TourneeController extends ChangeNotifier {
         quand,
         logements: _logementsCorriges[parcelleId],
         fusion: _fusions[parcelleId],
+        texte: _textes[parcelleId],
       );
       _datesMemos[parcelleId] = quand;
       _signaler([_changementFiche(parcelleId, quand)]);
@@ -568,6 +573,43 @@ class TourneeController extends ChangeNotifier {
       Journal.instance.ajouter('Échec d\'enregistrement des mémos de $parcelleId : $e');
       notifyListeners();
       return false;
+    }
+  }
+
+  // --- Messages écrits ----------------------------------------------------
+
+  /// Message écrit par parcelle ou par logement d'immeuble (« parcelle~3 »).
+  /// Gardé d'une campagne à l'autre et partagé avec les autres téléphones.
+  final Map<String, String> _textes = {};
+
+  /// Message écrit de la parcelle ou du logement ('' = aucun).
+  String texteDe(String id) => _textes[id] ?? '';
+
+  /// Enregistre le message écrit ('' l'efface). Coupé à [Changement.texteMax] caractères.
+  Future<bool> changerTexte(String id, String texte) async {
+    if (!_idConnu(id)) return false;
+    texte = String.fromCharCodes(texte.trim().runes.take(Changement.texteMax));
+    final avant = _textes[id];
+    if ((avant ?? '') == texte) return true;
+    _appliquerTexte(id, texte);
+    notifyListeners();
+    try {
+      await _enregistrerFiche(id, _horloge().toUtc());
+      return true;
+    } catch (e) {
+      _appliquerTexte(id, avant);
+      _derniereErreur = 'Le message n\'a pas pu être enregistré. Réessayez.';
+      Journal.instance.ajouter('Échec d\'enregistrement du message de $id : $e');
+      notifyListeners();
+      return false;
+    }
+  }
+
+  void _appliquerTexte(String id, String? texte) {
+    if (texte == null || texte.isEmpty) {
+      _textes.remove(id);
+    } else {
+      _textes[id] = texte;
     }
   }
 
@@ -604,7 +646,8 @@ class TourneeController extends ChangeNotifier {
     // Immeuble suivi logement par logement l'an dernier : son statut d'ensemble.
     if (statut == null && estImmeuble(parcelleId)) {
       final logements = [
-        for (var n = 1; n <= nbLogements(parcelleId); n++) derniere.statuts[Logements.id(parcelleId, n)] ?? Statut.nonVisite,
+        for (var n = 1; n <= nbLogements(parcelleId); n++)
+          derniere.statuts[Logements.id(parcelleId, n)] ?? Statut.nonVisite,
       ];
       if (logements.any((s) => s != Statut.nonVisite)) statut = Logements.statutImmeuble(logements);
     }
@@ -676,6 +719,7 @@ class TourneeController extends ChangeNotifier {
     memos: _memos,
     logements: _logementsCorriges,
     fusions: _fusions,
+    textes: _textes,
   );
 
   Future<void> noterExport(DateTime quand) async {
@@ -730,7 +774,11 @@ class TourneeController extends ChangeNotifier {
       final quand = _horloge().toUtc();
       final corriges = resultat.logements ?? const <String, int>{};
       final fusions = resultat.fusions ?? const <String, String>{};
-      await _repo.remplacerMemos(memos, quand, logements: corriges, fusions: fusions);
+      final textes = resultat.textes ?? const <String, String>{};
+      await _repo.remplacerMemos(memos, quand, logements: corriges, fusions: fusions, textes: textes);
+      _textes
+        ..clear()
+        ..addAll(textes);
       _logementsCorriges
         ..clear()
         ..addAll(corriges);
@@ -745,7 +793,9 @@ class TourneeController extends ChangeNotifier {
         });
       _datesMemos
         ..clear()
-        ..addAll({for (final id in {..._memos.keys, ...corriges.keys, ...fusions.keys}) id: quand});
+        ..addAll({
+          for (final id in {..._memos.keys, ...corriges.keys, ...fusions.keys, ...textes.keys}) id: quand,
+        });
     }
   }
 
@@ -774,8 +824,8 @@ class TourneeController extends ChangeNotifier {
     if (_campagne != null)
       for (final e in _etats.values)
         if (_idConnu(e.parcelleId)) _changementStatut(e),
-    for (final id in {..._memos.keys, ..._logementsCorriges.keys, ..._fusions.keys})
-      if (_parId.containsKey(id)) _changementFiche(id, _datesMemos[id] ?? DateTime.utc(2000)),
+    for (final id in {..._memos.keys, ..._logementsCorriges.keys, ..._fusions.keys, ..._textes.keys})
+      if (_idConnu(id)) _changementFiche(id, _datesMemos[id] ?? DateTime.utc(2000)),
   ];
 
   /// Date (ms) de ce que ce téléphone connaît pour ce changement, ou `null`.
@@ -801,13 +851,18 @@ class TourneeController extends ChangeNotifier {
           _appliquer(c.parcelleId, etat);
           if (_selectionId == c.parcelleId && !_filtre.garde(statut)) _selectionId = null;
         case TypeChangement.memos:
-          if (!_parId.containsKey(c.parcelleId)) continue;
-          final fusion = c.fusion == c.parcelleId ? null : c.fusion;
-          await _repo.enregistrerMemos(c.parcelleId, c.memos, c.date, logements: c.logements, fusion: fusion);
+          // Un logement d'immeuble n'a qu'un message écrit.
+          final parcelle = _parId.containsKey(c.parcelleId);
+          final memos = parcelle ? c.memos : const <Memo>{};
+          final logements = parcelle ? c.logements : null;
+          final fusion = !parcelle || c.fusion == c.parcelleId ? null : c.fusion;
+          final texte = c.texte;
+          await _repo.enregistrerMemos(c.parcelleId, memos, c.date, logements: logements, fusion: fusion, texte: texte);
           _appliquerFusion(c.parcelleId, fusion);
-          _appliquerMemos(c.parcelleId, c.memos);
-          _appliquerLogements(c.parcelleId, c.logements);
-          if (c.memos.isEmpty && c.logements == null && fusion == null) {
+          _appliquerTexte(c.parcelleId, texte);
+          _appliquerMemos(c.parcelleId, memos);
+          _appliquerLogements(c.parcelleId, logements);
+          if (memos.isEmpty && logements == null && fusion == null && texte == null) {
             _datesMemos.remove(c.parcelleId);
           } else {
             _datesMemos[c.parcelleId] = c.date;

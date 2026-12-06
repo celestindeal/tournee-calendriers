@@ -193,7 +193,6 @@ class ServeurPocketBase implements ServeurSynchro {
     // logement (2 caractères en base 36), puis la parcelle sur 12 caractères :
     // ses 12 chiffres et sa section (2 caractères en base 36) réunis en un nombre.
     if (Logements.lire(id) case final logement?) {
-      if (c.type != TypeChangement.statut) throw ArgumentError('Mémos sur un logement : $id');
       final p = logement.parcelleId;
       final nombre = int.parse(p.substring(0, 8) + p.substring(10)) * 1296 + int.parse(p.substring(8, 10), radix: 36);
       return 'l${logement.numero.toRadixString(36).padLeft(2, '0')}${nombre.toRadixString(36).padLeft(12, '0')}';
