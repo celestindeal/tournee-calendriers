@@ -15,6 +15,7 @@ class ResultatImport {
     this.exporteLe,
     this.memos,
     this.logements,
+    this.fusions,
   });
 
   /// États à importer (parcelles connues uniquement, sans « non visité »).
@@ -28,6 +29,10 @@ class ResultatImport {
   /// `null` si le fichier contient des mémos mais pas de logements corrigés
   /// (export antérieur aux immeubles) ou pas de mémos du tout.
   final Map<String, int>? logements;
+
+  /// Fusions de parcelles (rattachée → principale), ou `null` si le fichier
+  /// n'en parle pas (export antérieur aux fusions).
+  final Map<String, String>? fusions;
 
   /// Nombre d'états ignorés car la maison n'existe pas sur la carte de l'app.
   final int ignores;
@@ -66,6 +71,7 @@ class ExportService {
     Campagne? campagne,
     Map<String, Set<Memo>> memos = const {},
     Map<String, int> logements = const {},
+    Map<String, String> fusions = const {},
   }) {
     final liste = etats.where((e) => e.statut != Statut.nonVisite).toList()
       ..sort((a, b) => a.parcelleId.compareTo(b.parcelleId));
@@ -84,6 +90,9 @@ class ExportService {
       ],
       'logements': [
         for (final id in logements.keys.toList()..sort()) {'id': id, 'n': logements[id]},
+      ],
+      'fusions': [
+        for (final id in fusions.keys.toList()..sort()) {'id': id, 'p': fusions[id]},
       ],
     });
   }
@@ -169,6 +178,20 @@ class ExportService {
       }
     }
 
+    // Fusions de parcelles (absentes des exports faits avant les fusions).
+    Map<String, String>? fusions;
+    final listeFusions = json['fusions'];
+    if (listeFusions is List) {
+      fusions = {};
+      for (final e in listeFusions) {
+        if (e is! Map || e['id'] is! String || e['p'] is! String) throw const FormatException(_abime);
+        final id = e['id'] as String;
+        final principale = e['p'] as String;
+        if (idsConnus != null && (!idsConnus.contains(id) || !idsConnus.contains(principale))) continue;
+        if (id != principale) fusions[id] = principale;
+      }
+    }
+
     final exporteLe = json['exporteLe'];
     return ResultatImport(
       etats: [for (final l in parId.values) EtatParcelle.lePlusParlant(l)],
@@ -177,6 +200,7 @@ class ExportService {
       exporteLe: exporteLe is String ? DateTime.tryParse(exporteLe) : null,
       memos: memos,
       logements: logements,
+      fusions: fusions,
     );
   }
 }

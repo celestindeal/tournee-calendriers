@@ -18,7 +18,8 @@ import '../models/statut.dart';
 ///   `"maTournee"` → `{"n"}` (numéro de la tournée choisie) ;
 ///   `"dernierExport"` → `{"t"}` ; `"sauvegardeAvantImport"` → `{"json"}`.
 /// - `memos` : id de la parcelle → `{"m": [noms des mémos], "t": date en ms,
-///   "l": nombre de logements corrigé (facultatif)}`.
+///   "l": nombre de logements corrigé, "f": parcelle principale si celle-ci
+///   lui est rattachée par une fusion (facultatifs)}`.
 ///   Gardés d'une campagne à l'autre. Absence = aucun mémo.
 /// - `archives` : année → campagne terminée (statut de chaque parcelle).
 /// - `synchro`, `synchroAttente`, `synchroVersions` : synchronisation entre
@@ -175,22 +176,35 @@ class TourneeRepository {
           if (e.value['l'] case final int l) e.key: l,
       };
 
-  /// Enregistre les mémos d'une parcelle et son nombre de logements corrigé
-  /// ([logements], `null` = celui de la carte) ; s'il n'y a ni l'un ni
-  /// l'autre, l'enregistrement est supprimé.
-  Future<void> enregistrerMemos(String parcelleId, Set<Memo> memos, DateTime quand, {int? logements}) async {
+  /// Fusions de parcelles : parcelle rattachée → parcelle principale (champ `f`).
+  Future<Map<String, String>> lireFusions() async => {
+        for (final e in await _memos.find(_db))
+          if (e.value['f'] case final String f) e.key: f,
+      };
+
+  /// Enregistre la fiche d'une parcelle : ses mémos, son nombre de logements
+  /// corrigé ([logements], `null` = celui de la carte) et la parcelle à
+  /// laquelle elle est rattachée ([fusion]). Si elle est vide, elle est supprimée.
+  Future<void> enregistrerMemos(
+    String parcelleId,
+    Set<Memo> memos,
+    DateTime quand, {
+    int? logements,
+    String? fusion,
+  }) async {
     final ref = _memos.record(parcelleId);
-    if (memos.isEmpty && logements == null) {
+    if (memos.isEmpty && logements == null && fusion == null) {
       await ref.delete(_db);
     } else {
-      await ref.put(_db, _fiche(memos, quand, logements));
+      await ref.put(_db, _fiche(memos, quand, logements, fusion));
     }
   }
 
-  static Map<String, Object> _fiche(Set<Memo> memos, DateTime quand, int? logements) => {
+  static Map<String, Object> _fiche(Set<Memo> memos, DateTime quand, int? logements, String? fusion) => {
         'm': Memo.versNoms(memos),
         't': quand.millisecondsSinceEpoch,
         'l': ?logements,
+        'f': ?fusion,
       };
 
   /// Remplace tous les mémos (et nombres de logements corrigés) d'un coup,
@@ -199,13 +213,14 @@ class TourneeRepository {
     Map<String, Set<Memo>> memos,
     DateTime quand, {
     Map<String, int> logements = const {},
+    Map<String, String> fusions = const {},
   }) async {
     await _db.transaction((txn) async {
       await _memos.delete(txn);
-      for (final id in {...memos.keys, ...logements.keys}) {
+      for (final id in {...memos.keys, ...logements.keys, ...fusions.keys}) {
         final m = memos[id] ?? const <Memo>{};
-        if (m.isEmpty && logements[id] == null) continue;
-        await _memos.record(id).put(txn, _fiche(m, quand, logements[id]));
+        if (m.isEmpty && logements[id] == null && fusions[id] == null) continue;
+        await _memos.record(id).put(txn, _fiche(m, quand, logements[id], fusions[id]));
       }
     });
   }

@@ -227,7 +227,7 @@ class _CoucheParcellesState extends State<CoucheParcelles> {
           GestureDetector(
             onTap: () {
               final ids = _toucher.value?.hitValues ?? const [];
-              if (ids.isNotEmpty) controller.selectionner(ids.first);
+              if (ids.isNotEmpty) controller.toucher(ids.first);
             },
             child: PolygonLayer<String>(
               hitNotifier: _toucher,
@@ -248,8 +248,12 @@ class _CoucheParcellesState extends State<CoucheParcelles> {
               simplificationTolerance: 0,
               polygonLabels: false,
               polygons: [
-                for (final contour in selection.contours)
-                  Polygon(points: contour, borderColor: Colors.black, borderStrokeWidth: 4),
+                for (final p in [
+                  selection,
+                  for (final id in controller.rattacheesA(selection.id)) ?controller.parcelle(id),
+                ])
+                  for (final contour in p.contours)
+                    Polygon(points: contour, borderColor: Colors.black, borderStrokeWidth: 4),
               ],
             ),
           ),

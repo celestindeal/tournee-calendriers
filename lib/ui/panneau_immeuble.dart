@@ -5,6 +5,7 @@ import '../models/parcelle.dart';
 import '../models/statut.dart';
 import '../state/tournee_controller.dart';
 import 'itineraire.dart';
+import 'fusion.dart';
 import 'memos.dart';
 import 'panneau_statut.dart';
 
@@ -111,13 +112,18 @@ class _PanneauImmeubleState extends State<PanneauImmeuble> {
                     ),
                   ),
                   BoutonItineraire(destination: parcelle.centre, titre: parcelle.adresse),
+                  MenuParcelle(controller: _c, parcelleId: _id),
                   IconButton(tooltip: 'Fermer', icon: const Icon(Icons.close), onPressed: () => _c.selectionner(null)),
                 ],
               ),
               Padding(
                 padding: const EdgeInsets.only(right: 12),
                 child: Text(
-                  [?_c.jeu.nomCommune(parcelle.codeInsee), if (resume.texte.isNotEmpty) resume.texte].join(' · '),
+                  [
+                    ?_c.jeu.nomCommune(parcelle.codeInsee),
+                    if (resume.texte.isNotEmpty) resume.texte,
+                    ?texteFusion(_c, _id),
+                  ].join(' · '),
                   key: const Key('resume-immeuble'),
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,

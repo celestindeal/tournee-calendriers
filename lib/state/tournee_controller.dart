@@ -154,6 +154,9 @@ class TourneeController extends ChangeNotifier {
     _logementsCorriges
       ..clear()
       ..addAll(await _repo.lireNbLogements());
+    _fusions
+      ..clear()
+      ..addAll(await _repo.lireFusions());
     _archives = await _repo.lireArchives();
     _campagne = await _repo.lireCampagne();
     if (_campagne == null) {
@@ -201,15 +204,155 @@ class TourneeController extends ChangeNotifier {
       _maTournee == null || _secteurDeParcelle[parcelleId] == _maTournee!.numero;
 
   /// Nombre de maisons de chaque tournée.
-  int nbMaisonsDe(Secteur secteur) => _secteurDeParcelle.values.where((n) => n == secteur.numero).length;
+  int nbMaisonsDe(Secteur secteur) =>
+      _secteurDeParcelle.entries.where((e) => e.value == secteur.numero && !estFusionnee(e.key)).length;
 
   // --- Statuts ----------------------------------------------------------
 
   /// Statut d'une maison, ou d'un immeuble d'après ses logements (voir
   /// [Logements.statutImmeuble] : commencé mais pas fini = « non visité »).
-  Statut statutDe(String parcelleId) => estImmeuble(parcelleId)
-      ? Logements.statutImmeuble(statutsLogements(parcelleId))
-      : _etats[parcelleId]?.statut ?? Statut.nonVisite;
+  /// Une parcelle rattachée par une fusion a le statut de sa parcelle principale.
+  Statut statutDe(String parcelleId) {
+    final id = principaleDe(parcelleId);
+    return estImmeuble(id)
+        ? Logements.statutImmeuble(statutsLogements(id))
+        : _etats[id]?.statut ?? Statut.nonVisite;
+  }
+
+  // --- Parcelles fusionnées -------------------------------------------------
+  //
+  // Le cadastre n'est jamais modifié : une fusion dit seulement « cette parcelle
+  // est rattachée à celle-là » (ex. deux maisons voisines devenues une seule).
+  // Gardée d'une campagne à l'autre et partagée avec les autres téléphones,
+  // comme les mémos. On peut toujours défusionner : chaque parcelle retrouve
+  // alors son propre statut.
+
+  /// Parcelle rattachée → parcelle principale.
+  final Map<String, String> _fusions = {};
+
+  /// La parcelle principale de la fusion (la parcelle elle-même si elle n'est pas rattachée).
+  String principaleDe(String parcelleId) {
+    final principale = _fusions[parcelleId];
+    return principale != null && _parId.containsKey(principale) ? principale : parcelleId;
+  }
+
+  /// La parcelle est rattachée à une autre (elle ne compte pas à part).
+  bool estFusionnee(String parcelleId) => principaleDe(parcelleId) != parcelleId;
+
+  /// Parcelles rattachées à cette parcelle principale.
+  List<String> rattacheesA(String principale) => [
+    for (final MapEntry(:key, :value) in _fusions.entries)
+      if (value == principale && _parId.containsKey(key)) key,
+  ]..sort();
+
+  /// Parcelle principale pour laquelle on attend qu'on touche la voisine à
+  /// fusionner, ou `null`.
+  String? get fusionEnCours => _fusionEnCours;
+  String? _fusionEnCours;
+
+  /// Attend qu'on touche sur la carte la parcelle à rattacher à [parcelleId].
+  void commencerFusion(String parcelleId) {
+    _fusionEnCours = principaleDe(parcelleId);
+    _selectionId = null;
+    notifyListeners();
+  }
+
+  void annulerFusion() {
+    if (_fusionEnCours == null) return;
+    _fusionEnCours = null;
+    notifyListeners();
+  }
+
+  /// Une parcelle touchée sur la carte : on l'ouvre, ou, pendant une fusion,
+  /// on la rattache à la parcelle principale.
+  Future<void> toucher(String parcelleId) async {
+    final principale = _fusionEnCours;
+    if (principale == null) return selectionner(parcelleId);
+    _fusionEnCours = null;
+    await fusionner(principale, parcelleId);
+    _selectionId = null;
+    selectionner(principale);
+    notifyListeners();
+  }
+
+  /// Rattache [autre] (et les parcelles déjà rattachées à elle) à [principale].
+  /// Si la principale n'a pas encore de statut, elle prend celui de l'autre.
+  Future<bool> fusionner(String principale, String autre) async {
+    principale = principaleDe(principale);
+    autre = principaleDe(autre);
+    if (!_parId.containsKey(principale) || !_parId.containsKey(autre) || principale == autre) return false;
+    final statutAutre = statutDe(autre);
+    final ids = [autre, ...rattacheesA(autre)];
+    final avant = {for (final id in ids) id: _fusions[id]};
+    for (final id in ids) {
+      _fusions[id] = principale;
+    }
+    notifyListeners();
+    final quand = _horloge().toUtc();
+    try {
+      for (final id in ids) {
+        await _enregistrerFiche(id, quand);
+      }
+    } catch (e) {
+      avant.forEach(_appliquerFusion);
+      _derniereErreur = 'La fusion n\'a pas pu être enregistrée. Réessayez.';
+      Journal.instance.ajouter('Échec de la fusion de $autre avec $principale : $e');
+      notifyListeners();
+      return false;
+    }
+    if (statutDe(principale) == Statut.nonVisite && statutAutre != Statut.nonVisite && !estImmeuble(principale)) {
+      return changerStatut(principale, statutAutre);
+    }
+    return true;
+  }
+
+  /// Défait la fusion : les parcelles rattachées à [principale] redeviennent
+  /// des maisons à part, avec leur propre statut.
+  Future<bool> defusionner(String principale) async {
+    final ids = rattacheesA(principale);
+    if (ids.isEmpty) return false;
+    for (final id in ids) {
+      _fusions.remove(id);
+    }
+    notifyListeners();
+    final quand = _horloge().toUtc();
+    try {
+      for (final id in ids) {
+        await _enregistrerFiche(id, quand);
+      }
+      return true;
+    } catch (e) {
+      for (final id in ids) {
+        _fusions[id] = principale;
+      }
+      _derniereErreur = 'La fusion n\'a pas pu être défaite. Réessayez.';
+      Journal.instance.ajouter('Échec de la défusion de $principale : $e');
+      notifyListeners();
+      return false;
+    }
+  }
+
+  void _appliquerFusion(String parcelleId, String? principale) {
+    if (principale == null) {
+      _fusions.remove(parcelleId);
+    } else {
+      _fusions[parcelleId] = principale;
+    }
+  }
+
+  /// Écrit la fiche de la parcelle (mémos, logements corrigés, fusion) et la
+  /// partage avec les autres téléphones.
+  Future<void> _enregistrerFiche(String parcelleId, DateTime quand) async {
+    await _repo.enregistrerMemos(
+      parcelleId,
+      memosDe(parcelleId),
+      quand,
+      logements: _logementsCorriges[parcelleId],
+      fusion: _fusions[parcelleId],
+    );
+    _datesMemos[parcelleId] = quand;
+    _signaler([_changementFiche(parcelleId, quand)]);
+  }
 
   // --- Immeubles (plusieurs logements sur la parcelle) --------------------
 
@@ -235,7 +378,10 @@ class TourneeController extends ChangeNotifier {
   ResumeImmeuble resumeImmeuble(String parcelleId) => ResumeImmeuble(statutsLogements(parcelleId));
 
   /// Immeuble commencé mais pas fini, sans rien à repasser (« en cours » sur la carte).
-  bool estEnCours(String parcelleId) => estImmeuble(parcelleId) && resumeImmeuble(parcelleId).enCours;
+  bool estEnCours(String parcelleId) {
+    final id = principaleDe(parcelleId);
+    return estImmeuble(id) && resumeImmeuble(id).enCours;
+  }
 
   /// Change le statut d'un logement. La première fois, le statut que la
   /// parcelle avait avant de devenir un immeuble est recopié sur tous ses
@@ -282,7 +428,13 @@ class TourneeController extends ChangeNotifier {
     notifyListeners();
     final quand = _horloge().toUtc();
     try {
-      await _repo.enregistrerMemos(parcelleId, memosDe(parcelleId), quand, logements: corrige);
+      await _repo.enregistrerMemos(
+        parcelleId,
+        memosDe(parcelleId),
+        quand,
+        logements: corrige,
+        fusion: _fusions[parcelleId],
+      );
       _datesMemos[parcelleId] = quand;
       _signaler([_changementFiche(parcelleId, quand)]);
     } catch (e) {
@@ -311,6 +463,7 @@ class TourneeController extends ChangeNotifier {
     parcelleId: parcelleId,
     memos: memosDe(parcelleId),
     logements: _logementsCorriges[parcelleId],
+    fusion: _fusions[parcelleId],
     t: quand.millisecondsSinceEpoch,
   );
 
@@ -322,8 +475,9 @@ class TourneeController extends ChangeNotifier {
   /// La parcelle dont le panneau est ouvert, ou `null`.
   Parcelle? get selection => _selectionId == null ? null : _parId[_selectionId];
 
+  /// Une parcelle rattachée ouvre sa parcelle principale.
   void selectionner(String? parcelleId) {
-    final id = parcelleId != null && _parId.containsKey(parcelleId) ? parcelleId : null;
+    final id = parcelleId != null && _parId.containsKey(parcelleId) ? principaleDe(parcelleId) : null;
     if (id == _selectionId) return;
     _selectionId = id;
     notifyListeners();
@@ -335,7 +489,7 @@ class TourneeController extends ChangeNotifier {
     var nombre = 0;
     final statuts = <Statut>[];
     for (final p in jeu.parcelles) {
-      if (!estDansMaTournee(p.id)) continue;
+      if (!estDansMaTournee(p.id) || estFusionnee(p.id)) continue;
       if (estImmeuble(p.id)) {
         final liste = statutsLogements(p.id);
         nombre += liste.length;
@@ -398,7 +552,13 @@ class TourneeController extends ChangeNotifier {
     notifyListeners();
     final quand = _horloge().toUtc();
     try {
-      await _repo.enregistrerMemos(parcelleId, apres, quand, logements: _logementsCorriges[parcelleId]);
+      await _repo.enregistrerMemos(
+        parcelleId,
+        apres,
+        quand,
+        logements: _logementsCorriges[parcelleId],
+        fusion: _fusions[parcelleId],
+      );
       _datesMemos[parcelleId] = quand;
       _signaler([_changementFiche(parcelleId, quand)]);
       return true;
@@ -515,6 +675,7 @@ class TourneeController extends ChangeNotifier {
     maintenant: maintenant,
     memos: _memos,
     logements: _logementsCorriges,
+    fusions: _fusions,
   );
 
   Future<void> noterExport(DateTime quand) async {
@@ -568,10 +729,14 @@ class TourneeController extends ChangeNotifier {
     if (memos != null) {
       final quand = _horloge().toUtc();
       final corriges = resultat.logements ?? const <String, int>{};
-      await _repo.remplacerMemos(memos, quand, logements: corriges);
+      final fusions = resultat.fusions ?? const <String, String>{};
+      await _repo.remplacerMemos(memos, quand, logements: corriges, fusions: fusions);
       _logementsCorriges
         ..clear()
         ..addAll(corriges);
+      _fusions
+        ..clear()
+        ..addAll(fusions);
       _memos
         ..clear()
         ..addAll({
@@ -580,7 +745,7 @@ class TourneeController extends ChangeNotifier {
         });
       _datesMemos
         ..clear()
-        ..addAll({for (final id in {..._memos.keys, ...corriges.keys}) id: quand});
+        ..addAll({for (final id in {..._memos.keys, ...corriges.keys, ...fusions.keys}) id: quand});
     }
   }
 
@@ -609,7 +774,7 @@ class TourneeController extends ChangeNotifier {
     if (_campagne != null)
       for (final e in _etats.values)
         if (_idConnu(e.parcelleId)) _changementStatut(e),
-    for (final id in {..._memos.keys, ..._logementsCorriges.keys})
+    for (final id in {..._memos.keys, ..._logementsCorriges.keys, ..._fusions.keys})
       if (_parId.containsKey(id)) _changementFiche(id, _datesMemos[id] ?? DateTime.utc(2000)),
   ];
 
@@ -637,10 +802,12 @@ class TourneeController extends ChangeNotifier {
           if (_selectionId == c.parcelleId && !_filtre.garde(statut)) _selectionId = null;
         case TypeChangement.memos:
           if (!_parId.containsKey(c.parcelleId)) continue;
-          await _repo.enregistrerMemos(c.parcelleId, c.memos, c.date, logements: c.logements);
+          final fusion = c.fusion == c.parcelleId ? null : c.fusion;
+          await _repo.enregistrerMemos(c.parcelleId, c.memos, c.date, logements: c.logements, fusion: fusion);
+          _appliquerFusion(c.parcelleId, fusion);
           _appliquerMemos(c.parcelleId, c.memos);
           _appliquerLogements(c.parcelleId, c.logements);
-          if (c.memos.isEmpty && c.logements == null) {
+          if (c.memos.isEmpty && c.logements == null && fusion == null) {
             _datesMemos.remove(c.parcelleId);
           } else {
             _datesMemos[c.parcelleId] = c.date;

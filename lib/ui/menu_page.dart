@@ -157,7 +157,12 @@ class MenuPage extends StatelessWidget {
           final campagne = controller.campagne;
           final nbARepasser = controller.avancement.aRepasser;
           final nbNonVisitees = controller.jeu.parcelles
-              .where((p) => controller.statutDe(p.id) == Statut.nonVisite && controller.estDansMaTournee(p.id))
+              .where(
+                (p) =>
+                    controller.statutDe(p.id) == Statut.nonVisite &&
+                    controller.estDansMaTournee(p.id) &&
+                    !controller.estFusionnee(p.id),
+              )
               .length;
           return ListView(
             children: [

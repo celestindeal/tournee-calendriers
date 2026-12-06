@@ -35,15 +35,16 @@ class _ListesPageState extends State<ListesPage> {
   static const _onglets = [Statut.aRepasser, Statut.nonVisite];
 
   List<Parcelle> _parcelles(Statut statut) => [
-        for (final p in _c.jeu.parcelles)
-          if (_c.statutDe(p.id) == statut &&
-              switch (_commune) {
-                null => true,
-                _maTournee => _c.estDansMaTournee(p.id),
-                final insee => p.codeInsee == insee,
-              })
-            p,
-      ];
+    for (final p in _c.jeu.parcelles)
+      if (_c.statutDe(p.id) == statut &&
+          !_c.estFusionnee(p.id) &&
+          switch (_commune) {
+            null => true,
+            _maTournee => _c.estDansMaTournee(p.id),
+            final insee => p.codeInsee == insee,
+          })
+        p,
+  ];
 
   @override
   Widget build(BuildContext context) {
@@ -80,7 +81,12 @@ class _ListesPageState extends State<ListesPage> {
                   child: TabBarView(
                     children: [
                       for (final (statut, liste) in [(_onglets[0], aRepasser), (_onglets[1], nonVisitees)])
-                        _Liste(controller: _c, statut: statut, parcelles: liste, afficherCommune: _commune == null || _commune == _maTournee),
+                        _Liste(
+                          controller: _c,
+                          statut: statut,
+                          parcelles: liste,
+                          afficherCommune: _commune == null || _commune == _maTournee,
+                        ),
                     ],
                   ),
                 ),

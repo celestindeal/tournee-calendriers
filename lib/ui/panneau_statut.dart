@@ -5,6 +5,7 @@ import '../models/parcelle.dart';
 import '../models/statut.dart';
 import '../state/tournee_controller.dart';
 import 'itineraire.dart';
+import 'fusion.dart';
 import 'memos.dart';
 
 /// Panneau du bas : adresse de la parcelle touchée et gros boutons de statut (F2).
@@ -65,6 +66,7 @@ class PanneauStatut extends StatelessWidget {
                   ),
                   // Itinéraire jusqu'au bâtiment principal (Plans, Google Maps ou Waze).
                   BoutonItineraire(destination: parcelle.centre, titre: parcelle.adresse),
+                  MenuParcelle(controller: controller, parcelleId: parcelle.id),
                   IconButton(
                     tooltip: 'Fermer',
                     icon: const Icon(Icons.close),
@@ -80,6 +82,7 @@ class PanneauStatut extends StatelessWidget {
                     ?controller.jeu.nomCommune(parcelle.codeInsee), // l'adresse ne dit pas la commune
                     'terrain de ${parcelle.surfaceM2.round()} m²',
                     if (parcelle.batiments.length > 1) '${parcelle.batiments.length} bâtiments',
+                    ?texteFusion(controller, parcelle.id),
                   ].join(' · '),
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,

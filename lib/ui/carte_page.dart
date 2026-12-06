@@ -18,6 +18,7 @@ import 'conseil_installation.dart';
 import 'couche_parcelles.dart';
 import 'couche_position.dart';
 import 'menu_page.dart';
+import 'fusion.dart';
 import 'panneau_immeuble.dart';
 import 'panneau_statut.dart';
 import 'recherche_page.dart';
@@ -307,7 +308,13 @@ class _CartePageState extends State<CartePage> {
                       position: Tween(begin: const Offset(0, 1), end: Offset.zero).animate(animation),
                       child: child,
                     ),
-                    child: selection == null
+                    child: _controller.fusionEnCours != null
+                        ? BandeauFusion(
+                            key: const Key('bandeau-fusion'),
+                            controller: _controller,
+                            principale: _controller.fusionEnCours!,
+                          )
+                        : selection == null
                         ? const SizedBox.shrink()
                         : _controller.estImmeuble(selection.id)
                         ? PanneauImmeuble(
