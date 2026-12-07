@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "app-release",
+      "runtimeExecutable": "C:\\flutter\\flutter\\bin\\cache\\dart-sdk\\bin\\dart.exe",
+      "runtimeArgs": ["run", "tool/servir_web.dart", "--port", "8080"],
+      "port": 8080
+    }
+  ]
+}
