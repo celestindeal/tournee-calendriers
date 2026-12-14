@@ -14,8 +14,11 @@ void main() {
 
   group('passage du suivi par bâtiment au suivi par parcelle', () {
     final avant = DateTime.utc(2026, 11, 11, 15);
-    EtatParcelle ancien(String id, Statut s, int minute) =>
-        EtatParcelle(parcelleId: id, statut: s, modifieLe: avant.add(Duration(minutes: minute)));
+    EtatParcelle ancien(String id, Statut s, int minute) => EtatParcelle(
+      parcelleId: id,
+      statut: s,
+      modifieLe: avant.add(Duration(minutes: minute)),
+    );
 
     test('au démarrage, les maisons déjà cochées sont reportées sur leur parcelle', () async {
       final fabrique = newDatabaseFactoryMemory();
@@ -50,7 +53,11 @@ void main() {
 
     test('un export fait avant le passage aux parcelles s\'importe sur les parcelles', () async {
       final ancienExport = ExportService.exporter(
-        etats: [ancien('vieux-a1', Statut.refus, 0), ancien('vieux-b1', Statut.achete, 1), ancien('disparu', Statut.achete, 2)],
+        etats: [
+          ancien('vieux-a1', Statut.refus, 0),
+          ancien('vieux-b1', Statut.achete, 1),
+          ancien('disparu', Statut.achete, 2),
+        ],
         versionCarte: '2026-09-01-6c5672c1',
         maintenant: avant,
       );
@@ -67,7 +74,8 @@ void main() {
   test('au premier lancement : tout est non visité et la campagne est créée', () async {
     final (c, repo, _) = await controleurDeTest(horloge: () => maintenant);
     expect(c.avancement.resume, '0 / 3 faits (0 %) – 0 à repasser');
-    expect(c.campagne, Campagne(debut: maintenant, versionCarte: 'test-1'));
+    // Créée d'office : celle des autres téléphones la remplacera.
+    expect(c.campagne, Campagne(debut: maintenant, versionCarte: 'test-1', choisieLe: Campagne.jamaisChoisie));
     expect(await repo.lireCampagne(), c.campagne);
   });
 

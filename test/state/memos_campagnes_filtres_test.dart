@@ -122,8 +122,12 @@ void main() {
       expect(c.memosDe('a'), {Memo.chien});
       expect(c.avancement.total, 2); // 3 maisons − 1 non concernée
       expect(c.statutPrecedent('a'), (annee: 2026, statut: Statut.nonConcerne));
+      // La campagne (pour que tous les téléphones y passent), puis les « non concerné ».
+      final t = maintenant.millisecondsSinceEpoch;
+      expect(c.campagne!.numero, 12027);
       expect(envoyes, [
-        Changement.statut(parcelleId: 'a', campagne: 2027, statut: Statut.nonConcerne, t: maintenant.millisecondsSinceEpoch),
+        Changement.campagne(numero: 12027, annee: 2027, debut: maintenant, t: t),
+        Changement.statut(parcelleId: 'a', campagne: 12027, statut: Statut.nonConcerne, t: t),
       ]);
 
       // Toujours là après redémarrage.

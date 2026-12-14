@@ -163,7 +163,8 @@ class TourneeController extends ChangeNotifier {
     _archives = await _repo.lireArchives();
     _campagne = await _repo.lireCampagne();
     if (_campagne == null) {
-      _campagne = Campagne(debut: _horloge().toUtc(), versionCarte: jeu.version);
+      // Créée d'office : celle des autres téléphones la remplacera.
+      _campagne = Campagne(debut: _horloge().toUtc(), versionCarte: jeu.version, choisieLe: Campagne.jamaisChoisie);
       await _repo.enregistrerCampagne(_campagne!);
     }
     _dernierExport = await _repo.lireDernierExport();
@@ -663,18 +664,39 @@ class TourneeController extends ChangeNotifier {
   /// les maisons repassent en « non visité », sauf les « non concerné » (garage,
   /// local vide…) qui le restent. Les mémos sont gardés.
   /// Seules les [campagnesArchiveesGardees] dernières archives sont conservées.
+  /// Les autres téléphones passent à la nouvelle campagne à leur prochaine
+  /// synchronisation ; on peut y revenir ([revenirACampagnePrecedente]).
   Future<void> nouvelleCampagne(int annee) async {
     final actuelle = _campagne;
     if (actuelle != null && annee <= actuelle.annee) {
       throw ArgumentError('La nouvelle campagne doit être postérieure à ${actuelle.annee}.');
     }
     final maintenant = _horloge().toUtc();
-    if (actuelle != null) {
+    final nouvelle = Campagne(
+      debut: maintenant,
+      versionCarte: jeu.version,
+      annee: annee,
+      numero: actuelle?.numeroSuivant(annee),
+      choisieLe: maintenant,
+    );
+    final gardes = await _passerA(nouvelle, dateDesGardes: maintenant);
+    // Partagés avec les autres téléphones : la campagne, puis les « non concerné ».
+    _signaler([_changementCampagne(nouvelle), for (final e in gardes) _changementStatut(e)]);
+    notifyListeners();
+  }
+
+  /// Archive la campagne en cours, puis commence [nouvelle] avec seulement les
+  /// « non concerné » (datés de [dateDesGardes]). Renvoie ces derniers.
+  Future<List<EtatParcelle>> _passerA(Campagne nouvelle, {required DateTime dateDesGardes}) async {
+    final actuelle = _campagne;
+    // Une campagne créée d'office où rien n'a été coché ne vaut pas une archive.
+    final vide = _etats.isEmpty && actuelle?.choisieLe == Campagne.jamaisChoisie;
+    if (actuelle != null && !vide) {
       await _repo.enregistrerArchive(
         ArchiveCampagne(
           annee: actuelle.annee,
           debut: actuelle.debut,
-          fin: maintenant,
+          fin: _horloge().toUtc(),
           versionCarte: actuelle.versionCarte,
           statuts: {for (final e in _etats.values) e.parcelleId: e.statut},
         ),
@@ -691,20 +713,104 @@ class TourneeController extends ChangeNotifier {
     final gardes = [
       for (final e in _etats.values)
         if (e.statut == Statut.nonConcerne)
-          EtatParcelle(parcelleId: e.parcelleId, statut: Statut.nonConcerne, modifieLe: maintenant),
+          EtatParcelle(parcelleId: e.parcelleId, statut: Statut.nonConcerne, modifieLe: dateDesGardes),
     ];
     await _repo.remplacerTout(gardes);
     // La copie d'avant import concerne l'ancienne campagne : on ne doit plus pouvoir la restaurer.
     await _repo.effacerSauvegardeAvantImport();
-    _campagne = Campagne(debut: maintenant, versionCarte: jeu.version, annee: annee);
-    await _repo.enregistrerCampagne(_campagne!);
+    _campagne = nouvelle;
+    await _repo.enregistrerCampagne(nouvelle);
 
     _archives = archives;
     _remplacerEnMemoire(gardes);
     _peutAnnulerImport = false;
-    // Partagés avec les autres téléphones pour la nouvelle campagne.
-    _signaler([for (final e in gardes) _changementStatut(e)]);
+    return gardes;
+  }
+
+  /// Campagne à laquelle on peut revenir (la dernière archivée), ou `null`.
+  ArchiveCampagne? get campagnePrecedente => _archives.firstOrNull;
+
+  /// En cas d'erreur (nouvelle campagne commencée trop tôt) : abandonne la
+  /// campagne en cours et reprend la précédente, avec le statut de chaque
+  /// maison tel qu'il était. Ce qui a été coché pendant la campagne abandonnée
+  /// est perdu ; les mémos et messages ne changent pas. Tous les téléphones
+  /// reviennent en arrière à leur prochaine synchronisation.
+  Future<void> revenirACampagnePrecedente() async {
+    final archive = campagnePrecedente;
+    final actuelle = _campagne;
+    if (archive == null || actuelle == null) throw StateError('Aucune campagne précédente.');
+    final maintenant = _horloge().toUtc();
+    final reprise = Campagne(
+      debut: archive.debut,
+      versionCarte: archive.versionCarte,
+      annee: archive.annee,
+      numero: actuelle.numeroSuivant(archive.annee),
+      choisieLe: maintenant,
+    );
+    final etats = await _reprendreArchive(archive, reprise, modifieLe: maintenant);
+    // Ce téléphone fait foi : il renvoie tous les statuts repris.
+    _signaler([_changementCampagne(reprise), for (final e in etats) _changementStatut(e)]);
     notifyListeners();
+  }
+
+  /// Remplace la campagne en cours par [reprise], avec les statuts de
+  /// [archive] (datés de [modifieLe]), et retire cette archive.
+  Future<List<EtatParcelle>> _reprendreArchive(
+    ArchiveCampagne? archive,
+    Campagne reprise, {
+    required DateTime modifieLe,
+  }) async {
+    final etats = [
+      if (archive != null)
+        for (final MapEntry(:key, :value) in archive.statuts.entries)
+          if (value != Statut.nonVisite) EtatParcelle(parcelleId: key, statut: value, modifieLe: modifieLe),
+    ];
+    await _repo.remplacerTout(etats);
+    if (archive != null) await _repo.supprimerArchive(archive.annee);
+    await _repo.effacerSauvegardeAvantImport();
+    _campagne = reprise;
+    await _repo.enregistrerCampagne(reprise);
+    _archives = [
+      for (final a in _archives)
+        if (a.annee != archive?.annee) a,
+    ];
+    _remplacerEnMemoire(etats);
+    _peutAnnulerImport = false;
+    return etats;
+  }
+
+  /// Campagne choisie sur un autre téléphone (plus récente que celle d'ici) :
+  /// ce téléphone la suit. Ce qui y a été coché arrive ensuite du serveur.
+  Future<void> _suivreCampagne(Changement c) async {
+    final distante = c.campagneCourante;
+    final actuelle = _campagne;
+    if (distante == null || actuelle == null) return;
+    final campagne = Campagne(
+      debut: distante.debut,
+      versionCarte: jeu.version,
+      annee: distante.annee,
+      numero: distante.numero,
+      choisieLe: c.date,
+    );
+    // Juste avant le choix : ce que l'autre téléphone a envoyé l'emporte.
+    final avant = c.date.subtract(const Duration(milliseconds: 1));
+    if (distante.numero == actuelle.numero) {
+      _campagne = actuelle.copie(choisieLe: c.date);
+      await _repo.enregistrerCampagne(_campagne!);
+    } else if (distante.annee > actuelle.annee) {
+      Journal.instance.ajouter('Campagne ${distante.annee} commencée sur un autre téléphone');
+      await _passerA(campagne, dateDesGardes: avant);
+    } else if (distante.annee < actuelle.annee) {
+      Journal.instance.ajouter('Retour à la campagne ${distante.annee} décidé sur un autre téléphone');
+      final archive = _archives.where((a) => a.annee == distante.annee).firstOrNull;
+      await _reprendreArchive(archive, campagne, modifieLe: avant);
+    } else {
+      // Même année, autre numéro (campagne créée d'office ici, par exemple) :
+      // on garde ce qui est coché ici, renvoyé sous le bon numéro.
+      _campagne = campagne;
+      await _repo.enregistrerCampagne(campagne);
+      _signaler([for (final e in _etats.values) _changementStatut(e)]);
+    }
   }
 
   // --- Export / import (F8) ---------------------------------------------
@@ -813,14 +919,35 @@ class TourneeController extends ChangeNotifier {
 
   Changement _changementStatut(EtatParcelle e) => Changement.statut(
     parcelleId: e.parcelleId,
-    campagne: _campagne!.annee,
+    campagne: _campagne!.numero,
     statut: e.statut,
     t: e.modifieLe.millisecondsSinceEpoch,
   );
 
-  /// Tous les statuts de la campagne en cours et tous les mémos, pour un
+  /// Campagne créée d'office et aucune sur le serveur (équipe toute neuve) :
+  /// ce téléphone annonce la sienne. Renvoie le changement à envoyer, ou `null`.
+  Future<Changement?> annoncerCampagneCreeeDOffice() async {
+    final c = _campagne;
+    if (c == null || c.choisieLe.isAfter(Campagne.jamaisChoisie)) return null;
+    _campagne = c.copie(choisieLe: c.debut);
+    await _repo.enregistrerCampagne(_campagne!);
+    return changementCampagne;
+  }
+
+  /// La campagne en cours, à partager, ou `null` si elle a été créée d'office.
+  Changement? get changementCampagne => switch (_campagne) {
+    final c? when c.choisieLe.isAfter(Campagne.jamaisChoisie) => _changementCampagne(c),
+    _ => null,
+  };
+
+  Changement _changementCampagne(Campagne c) =>
+      Changement.campagne(numero: c.numero, annee: c.annee, debut: c.debut, t: c.choisieLe.millisecondsSinceEpoch);
+
+  /// La campagne en cours, tous ses statuts et tous les mémos, pour un
   /// premier envoi au serveur (le serveur garde ce qui est le plus récent).
+  /// Une campagne créée d'office n'est pas envoyée : celle des autres l'emporte.
   List<Changement> toutPourSynchro() => [
+    ?changementCampagne,
     if (_campagne != null)
       for (final e in _etats.values)
         if (_idConnu(e.parcelleId)) _changementStatut(e),
@@ -831,21 +958,27 @@ class TourneeController extends ChangeNotifier {
   /// Date (ms) de ce que ce téléphone connaît pour ce changement, ou `null`.
   int? dateLocale(Changement c) => switch (c.type) {
     TypeChangement.statut =>
-      c.campagne == _campagne?.annee ? _etats[c.parcelleId]?.modifieLe.millisecondsSinceEpoch : null,
+      c.campagne == _campagne?.numero ? _etats[c.parcelleId]?.modifieLe.millisecondsSinceEpoch : null,
+    TypeChangement.memos when c.estCampagne => _campagne?.choisieLe.millisecondsSinceEpoch,
     TypeChangement.memos => _datesMemos[c.parcelleId]?.millisecondsSinceEpoch,
   };
 
   /// Applique des changements reçus des autres téléphones (déjà reconnus plus
   /// récents). Ignore les maisons inconnues de la carte et les statuts d'une
-  /// autre campagne.
+  /// autre campagne. Suit la campagne choisie ailleurs.
   Future<void> appliquerDistants(List<Changement> changements) async {
     var modifie = false;
+    // La campagne d'abord : les statuts reçus en même temps peuvent en dépendre.
+    for (final c in changements.where((c) => c.estCampagne)) {
+      await _suivreCampagne(c);
+      modifie = true;
+    }
     for (final c in changements) {
-      if (!_idConnu(c.parcelleId)) continue;
+      if (c.estCampagne || !_idConnu(c.parcelleId)) continue;
       switch (c.type) {
         case TypeChangement.statut:
           final statut = c.statut;
-          if (statut == null || c.campagne != _campagne?.annee) continue;
+          if (statut == null || c.campagne != _campagne?.numero) continue;
           final etat = EtatParcelle(parcelleId: c.parcelleId, statut: statut, modifieLe: c.date);
           await _repo.enregistrer(etat);
           _appliquer(c.parcelleId, etat);

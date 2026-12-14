@@ -34,6 +34,34 @@ class Changement {
          if (texte != null && texte.isNotEmpty) '$_prefixeTexte$texte',
        ].join(',');
 
+  /// La campagne en cours, commune à tous les téléphones : une fiche à part
+  /// dans la table des mémos (les versions de l'app qui ne la connaissent pas
+  /// l'ignorent, comme une maison absente de leur carte).
+  Changement.campagne({required int numero, required int annee, required DateTime debut, required this.t})
+    : type = TypeChangement.memos,
+      parcelleId = idCampagne,
+      campagne = null,
+      valeur = 'numero=$numero,annee=$annee,debut=${debut.millisecondsSinceEpoch}';
+
+  /// Identifiant de la fiche de la campagne en cours.
+  static const idCampagne = 'campagne';
+
+  /// Vrai pour la fiche de la campagne en cours.
+  bool get estCampagne => type == TypeChangement.memos && parcelleId == idCampagne;
+
+  /// Numéro, année et début de la campagne (fiche de la campagne seulement),
+  /// ou `null` si illisible.
+  ({int numero, int annee, DateTime debut})? get campagneCourante {
+    if (!estCampagne) return null;
+    final champs = {
+      for (final morceau in valeur.split(','))
+        if (morceau.split('=') case [final cle, final v]) cle: int.tryParse(v),
+    };
+    final (numero, annee, debut) = (champs['numero'], champs['annee'], champs['debut']);
+    if (numero == null || annee == null || debut == null || numero % 10000 != annee) return null;
+    return (numero: numero, annee: annee, debut: DateTime.fromMillisecondsSinceEpoch(debut, isUtc: true));
+  }
+
   static const _prefixeLogements = 'logements=';
   static const _prefixeFusion = 'fusion=';
   static const _prefixeTexte = 'texte=';
@@ -47,7 +75,7 @@ class Changement {
   final TypeChangement type;
   final String parcelleId;
 
-  /// Année de la campagne (statuts seulement).
+  /// Numéro de la campagne (statuts seulement, voir [Campagne.numero]).
   final int? campagne;
 
   /// Nom du statut, ou noms des mémos séparés par des virgules ('' = aucun).

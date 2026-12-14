@@ -117,18 +117,29 @@ class SynchroController extends ChangeNotifier {
       if (_config?.adresse != adresse || _config?.cle != integree.cle) {
         // Premier lancement, ou serveur changé : toute la tournée de ce
         // téléphone sera proposée au serveur.
-        await _brancher(ConfigSynchro(
-          adresse: adresse,
-          cle: integree.cle,
-          appareil: _config?.appareil ?? _nouvelIdAppareil(),
-        ));
+        await _brancher(
+          ConfigSynchro(adresse: adresse, cle: integree.cle, appareil: _config?.appareil ?? _nouvelIdAppareil()),
+        );
         notifyListeners();
         scheduleMicrotask(synchroniser);
         return;
       }
     }
-    if (_config != null) _demarrer();
+    if (_config != null) {
+      await _partagerCampagneUneFois();
+      _demarrer();
+    }
     notifyListeners();
+  }
+
+  static const _cleCampagnePartagee = 'campagnePartagee';
+
+  /// Téléphones branchés avant décembre 2026 : leur campagne n'a jamais été
+  /// envoyée au serveur. Elle l'est une fois (la plus récente l'emportera).
+  Future<void> _partagerCampagneUneFois() async {
+    if (await _repo.lireReglageSynchro(_cleCampagnePartagee) != null) return;
+    if (_tournee.changementCampagne case final c?) await _mettreEnAttente([c]);
+    await _repo.ecrireReglageSynchro(_cleCampagnePartagee, {'fait': true});
   }
 
   /// Vérifie l'adresse et le code, puis active la synchronisation. Au premier
@@ -157,6 +168,8 @@ class SynchroController extends ChangeNotifier {
     _versions.clear();
     _dernierSucces = null;
     await _repo.ecrireReglageSynchro(_cleConfig, config.versJson());
+    // La campagne part avec le reste (toutPourSynchro) : pas besoin d'y revenir.
+    await _repo.ecrireReglageSynchro(_cleCampagnePartagee, {'fait': true});
     _config = config;
     _serveur = serveur ?? _fabriqueServeur(config);
     await _mettreEnAttente(_tournee.toutPourSynchro());
@@ -241,14 +254,26 @@ class SynchroController extends ChangeNotifier {
 
   Future<void> _passage() async {
     final serveur = _serveur;
-    final campagne = _tournee.campagne?.annee;
-    if (serveur == null || campagne == null) return;
+    if (serveur == null || _tournee.campagne == null) return;
     _etat = EtatSynchro.enCours;
     notifyListeners();
     try {
       await serveur.verifierAcces();
 
-      // 1. Envoi, du plus ancien au plus récent.
+      // 1. Mémos et campagne en cours : si un autre téléphone a commencé une
+      //    nouvelle campagne (ou est revenu à la précédente), celui-ci le suit.
+      await _recevoir(serveur, TypeChangement.memos, 'curseur-memos');
+      // Toujours une campagne créée d'office : le serveur n'en a aucune.
+      if (await _tournee.annoncerCampagneCreeeDOffice() case final c?) await _mettreEnAttente([c]);
+
+      // 2. Envoi, du plus ancien au plus récent. Les statuts d'une campagne
+      //    plus récente que celle suivie maintenant (créée d'office, ou
+      //    abandonnée par un autre téléphone) ne partent pas.
+      final campagne = _tournee.campagne!.numero;
+      for (final c in _attente.values.where((c) => (c.campagne ?? 0) > campagne).toList()) {
+        await _repo.retirerAttente(c.cle, c.t);
+        _attente.remove(c.cle);
+      }
       final aEnvoyer = _attente.values.toList()..sort((a, b) => a.t.compareTo(b.t));
       for (final c in aEnvoyer) {
         await serveur.envoyer(c);
@@ -257,31 +282,8 @@ class SynchroController extends ChangeNotifier {
         notifyListeners();
       }
 
-      // 2. Réception des changements des autres téléphones.
-      for (final (type, cle) in [
-        (TypeChangement.statut, 'curseur-statuts-$campagne'),
-        (TypeChangement.memos, 'curseur-memos'),
-      ]) {
-        final depuis = (await _repo.lireReglageSynchro(cle))?['u'] as String?;
-        final recu = await serveur.recevoir(type, campagne: campagne, depuis: depuis);
-        final nouveaux = <Changement>[];
-        final versions = <String, int>{};
-        for (final c in recu.changements) {
-          final connu = max(_versions[c.cle] ?? 0, _tournee.dateLocale(c) ?? 0);
-          // Une modification locale encore en attente plus récente l'emporte.
-          final enAttente = _attente[c.cle]?.t ?? 0;
-          if (c.t > connu && c.t > enAttente) {
-            nouveaux.add(c);
-            versions[c.cle] = c.t;
-          }
-        }
-        if (nouveaux.isNotEmpty) {
-          await _tournee.appliquerDistants(nouveaux);
-          _versions.addAll(versions);
-          await _repo.ecrireVersions(versions);
-        }
-        if (recu.curseur != null) await _repo.ecrireReglageSynchro(cle, {'u': recu.curseur});
-      }
+      // 3. Statuts cochés par les autres téléphones pendant cette campagne.
+      await _recevoir(serveur, TypeChangement.statut, 'curseur-statuts-$campagne', campagne: campagne);
 
       _dernierSucces = _horloge().toUtc();
       await _repo.ecrireReglageSynchro(_cleDernierSucces, {'t': _dernierSucces!.millisecondsSinceEpoch});
@@ -297,6 +299,30 @@ class SynchroController extends ChangeNotifier {
       Journal.instance.ajouter('Synchro : $e', pile);
     }
     notifyListeners();
+  }
+
+  /// Récupère les changements des autres téléphones depuis le curseur [cle],
+  /// et applique ceux qui sont plus récents que ce que connaît ce téléphone.
+  Future<void> _recevoir(ServeurSynchro serveur, TypeChangement type, String cle, {int? campagne}) async {
+    final depuis = (await _repo.lireReglageSynchro(cle))?['u'] as String?;
+    final recu = await serveur.recevoir(type, campagne: campagne, depuis: depuis);
+    final nouveaux = <Changement>[];
+    final versions = <String, int>{};
+    for (final c in recu.changements) {
+      final connu = max(_versions[c.cle] ?? 0, _tournee.dateLocale(c) ?? 0);
+      // Une modification locale encore en attente plus récente l'emporte.
+      final enAttente = _attente[c.cle]?.t ?? 0;
+      if (c.t > connu && c.t > enAttente) {
+        nouveaux.add(c);
+        versions[c.cle] = c.t;
+      }
+    }
+    if (nouveaux.isNotEmpty) {
+      await _tournee.appliquerDistants(nouveaux);
+      _versions.addAll(versions);
+      await _repo.ecrireVersions(versions);
+    }
+    if (recu.curseur != null) await _repo.ecrireReglageSynchro(cle, {'u': recu.curseur});
   }
 
   static String _nouvelIdAppareil() {

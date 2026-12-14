@@ -271,6 +271,16 @@ class MenuPage extends StatelessWidget {
                     MaterialPageRoute<void>(builder: (_) => NouvelleCampagnePage(controller: controller)),
                   ),
                 ),
+                if (controller.campagnePrecedente case final precedente?)
+                  ListTile(
+                    key: const Key('menu-revenir-campagne'),
+                    leading: const Icon(Icons.undo),
+                    title: Text('Revenir à la campagne ${precedente.annee}…'),
+                    subtitle: Text(
+                      'En cas d\'erreur : abandonne la campagne ${campagne.annee} sur tous les téléphones',
+                    ),
+                    onTap: () => revenirACampagnePrecedente(context, controller),
+                  ),
                 const Divider(),
               ],
               if (controller.synchro case final synchro?) ...[
