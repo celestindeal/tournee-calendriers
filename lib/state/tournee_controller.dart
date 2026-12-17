@@ -335,6 +335,7 @@ class TourneeController extends ChangeNotifier {
   }
 
   void _appliquerFusion(String parcelleId, String? principale) {
+    _avancement = null;
     if (principale == null) {
       _fusions.remove(parcelleId);
     } else {
@@ -455,6 +456,7 @@ class TourneeController extends ChangeNotifier {
   }
 
   void _appliquerLogements(String parcelleId, int? corrige) {
+    _avancement = null;
     if (corrige == null) {
       _logementsCorriges.remove(parcelleId);
     } else {
@@ -490,7 +492,18 @@ class TourneeController extends ChangeNotifier {
 
   /// Avancement de ma tournée (ou de toute la carte si aucune n'est choisie).
   /// Chaque logement d'un immeuble compte pour un.
-  Avancement get avancement {
+  /// Calculé une fois par changement (lu plusieurs fois à chaque image du
+  /// compteur) : toute modification des données passe par [notifyListeners].
+  Avancement get avancement => _avancement ??= _calculerAvancement();
+  Avancement? _avancement;
+
+  @override
+  void notifyListeners() {
+    _avancement = null;
+    super.notifyListeners();
+  }
+
+  Avancement _calculerAvancement() {
     var nombre = 0;
     final statuts = <Statut>[];
     for (final p in jeu.parcelles) {
@@ -535,6 +548,7 @@ class TourneeController extends ChangeNotifier {
   void effacerErreur() => _derniereErreur = null;
 
   void _appliquer(String parcelleId, EtatParcelle? etat) {
+    _avancement = null;
     if (etat == null || etat.statut == Statut.nonVisite) {
       _etats.remove(parcelleId);
     } else {
@@ -906,6 +920,7 @@ class TourneeController extends ChangeNotifier {
   }
 
   void _remplacerEnMemoire(Iterable<EtatParcelle> etats) {
+    _avancement = null;
     _selectionId = null;
     _etats
       ..clear()

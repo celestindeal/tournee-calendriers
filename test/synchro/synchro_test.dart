@@ -28,54 +28,67 @@ class FauxPocketBase {
   String _maintenant() => '2026-11-11 10:00:${(_horloge++).toString().padLeft(6, '0')}Z';
 
   http.Client client() => MockClient((requete) async {
-        if (enPanne) throw http.ClientException('réseau coupé');
-        requetes.add('${requete.method} ${requete.url.path}');
-        final codeOk = requete.headers['X-Cle-Synchro'] == cle;
-        final morceaux = requete.url.pathSegments; // api, collections, <table>, records, [id]
-        final table = morceaux[2];
-        final id = morceaux.length > 4 ? morceaux[4] : null;
-        final lignes = tables.putIfAbsent(table, () => {});
-        Map<String, Object?> corps() => jsonDecode(requete.body) as Map<String, Object?>;
-        http.Response json(Object o, [int statut = 200]) => http.Response(jsonEncode(o), statut);
+    if (enPanne) throw http.ClientException('réseau coupé');
+    requetes.add('${requete.method} ${requete.url.path}');
+    final codeOk = requete.headers['X-Cle-Synchro'] == cle;
+    final morceaux = requete.url.pathSegments; // api, collections, <table>, records, [id]
+    final table = morceaux[2];
+    final id = morceaux.length > 4 ? morceaux[4] : null;
+    final lignes = tables.putIfAbsent(table, () => {});
+    Map<String, Object?> corps() => jsonDecode(requete.body) as Map<String, Object?>;
+    // Comme PocketBase : champ « memos » de 300 caractères au plus.
+    bool invalide(Map<String, Object?> c) => ((c['memos'] as String?)?.length ?? 0) > 300;
+    http.Response json(Object o, [int statut = 200]) => http.Response(jsonEncode(o), statut);
 
-        if (table == 'acces') return json({'items': codeOk ? [{'nom': 'tournee-calendriers'}] : []});
-        switch ((requete.method, id)) {
-          case ('GET', final id?):
-            final ligne = lignes[id];
-            return codeOk && ligne != null ? json(ligne) : json({'message': 'introuvable'}, 404);
-          case ('PATCH', final id?):
-            final ligne = lignes[id];
-            final c = corps();
-            final plusRecent = ligne != null &&
-                (c['t'] as int) > (ligne['t'] as int) &&
-                ((c['campagne'] as int?) ?? 0) >= ((ligne['campagne'] as int?) ?? 0);
-            if (!codeOk || !plusRecent) return json({'message': 'introuvable'}, 404);
-            lignes[id] = {...ligne, ...c, 'updated': _maintenant()};
-            return json(lignes[id]!);
-          case ('POST', null):
-            final c = corps();
-            final nouvelId = c['id'] as String;
-            if (!codeOk || lignes.containsKey(nouvelId) || !RegExp(r'^[a-z0-9]{15}$').hasMatch(nouvelId)) {
-              return json({'message': 'refusé'}, 400);
-            }
-            lignes[nouvelId] = {...c, 'updated': _maintenant()};
-            return json(lignes[nouvelId]!);
-          case ('GET', null):
-            if (!codeOk) return json({'items': []});
-            final filtre = requete.url.queryParameters['filter'] ?? '';
-            final campagne = int.tryParse(RegExp(r'campagne=(\d+)').firstMatch(filtre)?[1] ?? '');
-            final depuis = RegExp(r'updated>="([^"]+)"').firstMatch(filtre)?[1];
-            final parPage = int.parse(requete.url.queryParameters['perPage']!);
-            final page = int.parse(requete.url.queryParameters['page']!);
-            final items = lignes.values
+    if (table == 'acces') {
+      return json({
+        'items': codeOk
+            ? [
+                {'nom': 'tournee-calendriers'},
+              ]
+            : [],
+      });
+    }
+    switch ((requete.method, id)) {
+      case ('GET', final id?):
+        final ligne = lignes[id];
+        return codeOk && ligne != null ? json(ligne) : json({'message': 'introuvable'}, 404);
+      case ('PATCH', final id?):
+        final ligne = lignes[id];
+        final c = corps();
+        if (codeOk && invalide(c)) return json({'message': 'invalide'}, 400);
+        final plusRecent =
+            ligne != null &&
+            (c['t'] as int) > (ligne['t'] as int) &&
+            ((c['campagne'] as int?) ?? 0) >= ((ligne['campagne'] as int?) ?? 0);
+        if (!codeOk || !plusRecent) return json({'message': 'introuvable'}, 404);
+        lignes[id] = {...ligne, ...c, 'updated': _maintenant()};
+        return json(lignes[id]!);
+      case ('POST', null):
+        final c = corps();
+        final nouvelId = c['id'] as String;
+        if (!codeOk || invalide(c) || lignes.containsKey(nouvelId) || !RegExp(r'^[a-z0-9]{15}$').hasMatch(nouvelId)) {
+          return json({'message': 'refusé'}, 400);
+        }
+        lignes[nouvelId] = {...c, 'updated': _maintenant()};
+        return json(lignes[nouvelId]!);
+      case ('GET', null):
+        if (!codeOk) return json({'items': []});
+        final filtre = requete.url.queryParameters['filter'] ?? '';
+        final campagne = int.tryParse(RegExp(r'campagne=(\d+)').firstMatch(filtre)?[1] ?? '');
+        final depuis = RegExp(r'updated>="([^"]+)"').firstMatch(filtre)?[1];
+        final parPage = int.parse(requete.url.queryParameters['perPage']!);
+        final page = int.parse(requete.url.queryParameters['page']!);
+        final items =
+            lignes.values
                 .where((l) => campagne == null || l['campagne'] == campagne)
                 .where((l) => depuis == null || (l['updated'] as String).compareTo(depuis) >= 0)
                 .toList()
               ..sort((a, b) => (a['updated'] as String).compareTo(b['updated'] as String));
-            return json({'items': items.skip((page - 1) * parPage).take(parPage).toList()});
-        }
-        return json({'message': 'non prévu'}, 400);
-      });
+        return json({'items': items.skip((page - 1) * parPage).take(parPage).toList()});
+    }
+    return json({'message': 'non prévu'}, 400);
+  });
 }
 
 /// Un téléphone : sa base, sa tournée, sa synchro, son horloge.
@@ -273,19 +286,19 @@ void main() {
     final (tournee, repo, _) = await controleurDeTest(horloge: horloge);
     await tournee.changerStatut('a', Statut.achete);
     SynchroController nouvelle() => SynchroController(
-          repo: repo,
-          tournee: tournee,
-          horloge: horloge,
-          intervalle: const Duration(days: 1),
-          attenteApresModif: const Duration(days: 1),
-          fabriqueServeur: (c) => ServeurPocketBase(
-            adresse: c.adresse,
-            cle: c.cle,
-            prefixeTables: '',
-            appareil: c.appareil,
-            client: serveur.client(),
-          ),
-        );
+      repo: repo,
+      tournee: tournee,
+      horloge: horloge,
+      intervalle: const Duration(days: 1),
+      attenteApresModif: const Duration(days: 1),
+      fabriqueServeur: (c) => ServeurPocketBase(
+        adresse: c.adresse,
+        cle: c.cle,
+        prefixeTables: '',
+        appareil: c.appareil,
+        client: serveur.client(),
+      ),
+    );
     const integree = (adresse: 'serveur-pompier.exemple.ts.net', cle: 'code-equipe-123');
 
     serveur.enPanne = true;
@@ -311,11 +324,31 @@ void main() {
     s2.dispose();
   });
 
+  test('un changement refusé par le serveur est écarté sans bloquer les autres', () async {
+    final a = await Telephone.creer(serveur, horloge);
+    final b = await Telephone.creer(serveur, horloge);
+    await a.brancher();
+    await b.brancher();
+    // Fiche trop longue (version de l'app plus ancienne, fichier modifié…).
+    a.tournee.surChangementsLocaux!([
+      Changement.recu(type: TypeChangement.memos, parcelleId: 'c', valeur: 'x' * 400, t: 1),
+    ]);
+    await Future<void>.delayed(Duration.zero);
+    avancer();
+    await a.tournee.changerStatut('a', Statut.achete);
+    await Future<void>.delayed(Duration.zero);
+    await a.synchro.synchroniser();
+    expect(a.synchro.etat, EtatSynchro.aJour);
+    expect(a.synchro.nbEnAttente, 0);
+    await b.synchro.synchroniser();
+    expect(b.tournee.statutDe('a'), Statut.achete);
+  });
+
   group('identifiants sur le serveur', () {
     test('15 caractères a-z0-9, toujours les mêmes', () {
       String id(String parcelle) => ServeurPocketBase.idEnregistrement(
-            Changement.statut(parcelleId: parcelle, campagne: 2026, statut: Statut.achete, t: 1),
-          );
+        Changement.statut(parcelleId: parcelle, campagne: 2026, statut: Statut.achete, t: 1),
+      );
       expect(id('422340000A0123'), 's422340000a0123');
       expect(id('bat-u054gtzex'), 'sxcbatu054gtzex');
       expect(id('a'), 'sx1a00000000000');

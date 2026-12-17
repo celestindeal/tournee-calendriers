@@ -8,12 +8,16 @@ import 'changement.dart';
 
 /// Problème de synchronisation à montrer à l'utilisateur.
 class ErreurSynchro implements Exception {
-  const ErreurSynchro(this.message, {this.horsLigne = false});
+  const ErreurSynchro(this.message, {this.horsLigne = false, this.refuse = false});
 
   final String message;
 
   /// Pas de réseau (ou serveur injoignable) : on réessaiera plus tard.
   final bool horsLigne;
+
+  /// Le serveur refuse ce changement (données invalides) : le renvoyer ne
+  /// servirait à rien.
+  final bool refuse;
 
   @override
   String toString() => message;
@@ -92,7 +96,8 @@ class ServeurPocketBase implements ServeurSynchro {
     }
   }
 
-  Never _echec(String quoi, http.Response r) => throw ErreurSynchro('$quoi : le serveur a répondu ${r.statusCode}.');
+  Never _echec(String quoi, http.Response r) =>
+      throw ErreurSynchro('$quoi : le serveur a répondu ${r.statusCode}.', refuse: r.statusCode == 400);
 
   @override
   Future<void> verifierAcces() async {
@@ -108,7 +113,9 @@ class ServeurPocketBase implements ServeurSynchro {
   }
 
   @override
-  Future<void> envoyer(Changement c) async {
+  Future<void> envoyer(Changement c) => _envoyer(c);
+
+  Future<void> _envoyer(Changement c, {bool deuxiemeEssai = false}) async {
     final table = _table(c.type);
     final id = idEnregistrement(c);
     final corps = jsonEncode({
@@ -135,6 +142,9 @@ class ServeurPocketBase implements ServeurSynchro {
       final r = await _appel(
         () => _client.post(_uri('/api/collections/$table/records'), headers: _entetes, body: avecId),
       );
+      // 400 : peut-être un autre téléphone qui vient de créer la même fiche ;
+      // on réessaie une fois (en la modifiant) avant de la dire refusée.
+      if (r.statusCode == 400 && !deuxiemeEssai) return _envoyer(c, deuxiemeEssai: true);
       if (r.statusCode != 200) _echec('Envoi', r);
     } else {
       _echec('Envoi', existant);

@@ -208,10 +208,13 @@ Ce que fait l'app de la tournée, et qu'on peut copier (`lib/synchro/`) :
   (marche sans réseau), puis envoyées ;
 - toutes les **30 s**, et au retour dans l'app, envoi de la file puis
   récupération de ce qui a changé depuis le dernier passage (`filter` sur `updated`) ;
-- la clé et l'adresse du serveur ne sont **pas dans le code** : GitHub Actions
+- la clé et l'adresse du serveur ne sont **pas dans le dépôt** : GitHub Actions
   les injecte à la construction (`--dart-define`), à partir du **secret**
   `SYNCHRO_CLE` et de la **variable** `SYNCHRO_ADRESSE` du dépôt
-  (Settings › Secrets and variables › Actions).
+  (Settings › Secrets and variables › Actions). **Attention :** elles se
+  retrouvent alors dans le site publié (fichier `main.dart.js`), que
+  n'importe qui peut télécharger. La clé limite l'accès aux curieux qui ne
+  la cherchent pas, mais ce n'est pas un vrai secret.
 
 ---
 

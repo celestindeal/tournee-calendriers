@@ -5,6 +5,7 @@ import '../models/etat_parcelle.dart';
 import '../models/logements.dart';
 import '../models/memo.dart';
 import '../models/statut.dart';
+import '../synchro/changement.dart';
 
 /// Résultat de la lecture d'un fichier d'export.
 class ResultatImport {
@@ -211,7 +212,9 @@ class ExportService {
         if (e is! Map || e['id'] is! String || e['x'] is! String) throw const FormatException(_abime);
         final id = e['id'] as String;
         if (idsConnus != null && !idsConnus.contains(id) && !_logementConnu(id, idsConnus)) continue;
-        final x = e['x'] as String;
+        // Même limite que dans l'app (fichier modifié à la main…) : sinon le
+        // serveur refuserait la fiche.
+        final x = String.fromCharCodes((e['x'] as String).trim().runes.take(Changement.texteMax));
         if (x.isNotEmpty) textes[id] = x;
       }
     }

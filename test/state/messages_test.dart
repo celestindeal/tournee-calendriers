@@ -103,6 +103,15 @@ void main() {
     expect(cible.texteDe(l(3)), 'Au fond du couloir');
   });
 
+  test('sauvegarde modifiée à la main : un message trop long est coupé', () async {
+    final (source, _) = await controleur();
+    await source.changerTexte(maison, 'court');
+    final fichier = source.contenuExport(DateTime.utc(2026, 12, 6)).replaceFirst('court', 'é' * 500);
+    final (cible, _) = await controleur();
+    await cible.importer(cible.lireImport(fichier));
+    expect(cible.texteDe(maison).runes.length, Changement.texteMax);
+  });
+
   testWidgets('écrire un message dans la feuille des mémos', (tester) async {
     late TourneeController c;
     await tester.runAsync(() async => c = (await controleur()).$1);

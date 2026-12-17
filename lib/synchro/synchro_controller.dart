@@ -276,7 +276,14 @@ class SynchroController extends ChangeNotifier {
       }
       final aEnvoyer = _attente.values.toList()..sort((a, b) => a.t.compareTo(b.t));
       for (final c in aEnvoyer) {
-        await serveur.envoyer(c);
+        try {
+          await serveur.envoyer(c);
+        } on ErreurSynchro catch (e) {
+          if (!e.refuse) rethrow;
+          // Refusé (trop long, invalide…) : on l'écarte, pour ne pas bloquer
+          // tout le reste de la file d'attente.
+          Journal.instance.ajouter('Synchro : changement refusé par le serveur, écarté ($c) : ${e.message}');
+        }
         await _repo.retirerAttente(c.cle, c.t);
         if (identical(_attente[c.cle], c)) _attente.remove(c.cle);
         notifyListeners();

@@ -4,6 +4,7 @@ import 'package:flutter_map/flutter_map.dart';
 import '../models/parcelle.dart';
 import '../models/statut.dart';
 import '../state/tournee_controller.dart';
+import 'calque_contours.dart';
 
 /// Les parcelles colorées selon leur statut (F1, F3) : le terrain en
 /// dessous, les bâtiments au-dessus. On touche un bâtiment pour ouvrir le
@@ -23,14 +24,8 @@ class CoucheParcelles extends StatefulWidget {
   State<CoucheParcelles> createState() => _CoucheParcellesState();
 }
 
-/// Polygones déjà construits pour une parcelle, avec le statut qu'ils affichent.
-typedef _Dessin = ({
-  Statut statut,
-  bool estompe,
-  bool enCours,
-  List<Polygon<String>> terrain,
-  List<Polygon<String>> batiments,
-});
+/// Contours déjà construits pour une parcelle, avec le statut qu'ils affichent.
+typedef _Dessin = ({Statut statut, bool estompe, bool enCours, List<Forme> terrain, List<Forme> batiments});
 
 /// Couleur du contour de « ma tournée ».
 const couleurTournee = Color(0xFF6A1B9A);
@@ -54,16 +49,16 @@ const _couleursSecteurs = [
 Color _couleurSecteur(int i) => _couleursSecteurs[i % _couleursSecteurs.length];
 
 class _CoucheParcellesState extends State<CoucheParcelles> {
-  final LayerHitNotifier<String> _toucher = ValueNotifier(null);
-
   /// Seules les parcelles dont le statut a changé sont reconstruites.
   final Map<String, _Dessin> _cache = {};
 
-  /// Listes de polygones passées à la carte : reconstruites seulement quand un
-  /// statut change ou quand on franchit [CoucheParcelles.zoomDetail], pas à
-  /// chaque déplacement de la carte.
-  List<Polygon<String>> _terrains = const [];
-  List<Polygon<String>> _batiments = const [];
+  /// Terrains et bâtiments, regroupés par style (voir [Contours]) :
+  /// reconstruits seulement quand un dessin change ou quand on franchit
+  /// [CoucheParcelles.zoomDetail], pas à chaque déplacement de la carte.
+  Contours _terrains = Contours(const []);
+  Contours _batiments = Contours(const []);
+  List<_Dessin> _dessinsTerrains = const [];
+  List<_Dessin> _dessinsBatiments = const [];
   int _generation = 0;
   int _generationListes = -1;
   bool? _detailListes;
@@ -77,7 +72,6 @@ class _CoucheParcellesState extends State<CoucheParcelles> {
   @override
   void dispose() {
     widget.controller.removeListener(_surChangement);
-    _toucher.dispose();
     super.dispose();
   }
 
@@ -103,37 +97,40 @@ class _CoucheParcellesState extends State<CoucheParcelles> {
       // rempli de la couleur du statut ensuite.
       terrain: [
         for (final contour in p.contours)
-          Polygon<String>(
+          (
             points: contour,
-            color: nonVisite ? null : statut.couleur.withValues(alpha: estompe ? 0.12 : 0.35),
-            borderColor: enCours
-                ? contourEnCours
-                : nonVisite
-                ? Color(estompe ? 0x40757575 : 0x99757575)
-                : statut.couleur.withValues(alpha: estompe ? 0.35 : 1),
-            borderStrokeWidth: (nonVisite && !enCours) || estompe ? 1 : 2,
-            strokeCap: StrokeCap.butt,
-            strokeJoin: StrokeJoin.miter,
+            id: null,
+            style: StyleContour(
+              remplissage: nonVisite ? null : statut.couleur.withValues(alpha: estompe ? 0.12 : 0.35),
+              bordure: enCours
+                  ? contourEnCours
+                  : nonVisite
+                  ? Color(estompe ? 0x40757575 : 0x99757575)
+                  : statut.couleur.withValues(alpha: estompe ? 0.35 : 1),
+              epaisseur: (nonVisite && !enCours) || estompe ? 1 : 2,
+            ),
           ),
       ],
       // Bâtiments : ce qu'on touche. « Non visité » : contour foncé pour
       // ressortir sur les bâtiments gris du fond OpenStreetMap.
       batiments: [
         for (final contour in p.batiments)
-          Polygon<String>(
+          (
             points: contour,
-            hitValue: p.id,
-            color: statut.couleur.withValues(alpha: estompe ? (nonVisite ? 0.2 : 0.35) : (nonVisite ? 0.55 : 0.9)),
-            borderColor: enCours
-                ? contourEnCours
-                : estompe
-                ? const Color(0x55757575)
-                : nonVisite
-                ? const Color(0xFF424242)
-                : statut.couleur,
-            borderStrokeWidth: enCours && !estompe ? 3 : (estompe ? 1 : 1.5),
-            strokeCap: StrokeCap.butt,
-            strokeJoin: StrokeJoin.miter,
+            id: p.id,
+            style: StyleContour(
+              remplissage: statut.couleur.withValues(
+                alpha: estompe ? (nonVisite ? 0.2 : 0.35) : (nonVisite ? 0.55 : 0.9),
+              ),
+              bordure: enCours
+                  ? contourEnCours
+                  : estompe
+                  ? const Color(0x55757575)
+                  : nonVisite
+                  ? const Color(0xFF424242)
+                  : statut.couleur,
+              epaisseur: enCours && !estompe ? 3 : (estompe ? 1 : 1.5),
+            ),
           ),
       ],
     );
@@ -150,23 +147,75 @@ class _CoucheParcellesState extends State<CoucheParcelles> {
     ];
     // Vue d'ensemble : les maisons de ma tournée restent dessinées et touchables.
     final avecTournee = widget.controller.maTournee != null;
-    _terrains = [
+    final terrains = [
       for (final d in dessins)
-        if (detail || d.statut != Statut.nonVisite || (avecTournee && !d.estompe)) ...d.terrain,
+        if (detail || d.statut != Statut.nonVisite || (avecTournee && !d.estompe)) d,
     ];
-    _batiments = [
+    final batiments = [
       for (final d in dessins)
-        if (detail || (avecTournee && !d.estompe)) ...d.batiments,
+        if (detail || (avecTournee && !d.estompe)) d,
     ];
+    // Reconstruits seulement si un dessin a changé (choisir une maison, par
+    // exemple, ne change aucun dessin), et seulement là où il a changé.
+    _terrains = _mettreAJour(_terrains, _dessinsTerrains, terrains, (d) => d.terrain);
+    _batiments = _mettreAJour(_batiments, _dessinsBatiments, batiments, (d) => d.batiments);
+    _dessinsTerrains = terrains;
+    _dessinsBatiments = batiments;
     _generationListes = _generation;
     _detailListes = detail;
   }
 
+  /// Contours de [nouveaux], repris de [contours] (ceux de [anciens]) :
+  /// mêmes maisons dans le même ordre (cas d'un statut qui change), seuls
+  /// les carreaux des maisons modifiées sont reconstruits ; sinon, tout.
+  static Contours _mettreAJour(
+    Contours contours,
+    List<_Dessin> anciens,
+    List<_Dessin> nouveaux,
+    List<Forme> Function(_Dessin) formes,
+  ) {
+    if (anciens.length != nouveaux.length) return Contours([for (final d in nouveaux) ...formes(d)]);
+    final retirees = <Forme>[], ajoutees = <Forme>[];
+    for (var i = 0; i < nouveaux.length; i++) {
+      final (avant, apres) = (anciens[i], nouveaux[i]);
+      if (avant == apres) continue;
+      // Une autre maison à cette place : la liste a changé (filtre…).
+      if (!identical(formes(avant).firstOrNull?.points, formes(apres).firstOrNull?.points)) {
+        return Contours([for (final d in nouveaux) ...formes(d)]);
+      }
+      retirees.addAll(formes(avant));
+      ajoutees.addAll(formes(apres));
+    }
+    if (retirees.isEmpty && ajoutees.isEmpty) return contours;
+    return Contours.modifie(contours, retirees: retirees, ajoutees: ajoutees);
+  }
+
+  /// Calques déjà construits, rendus tels quels tant que rien n'a changé.
+  ///
+  /// Performances : ce widget est reconstruit à chaque image quand on fait
+  /// glisser la carte. S'il créait de nouveaux PolygonLayer à chaque fois,
+  /// flutter_map jetterait son cache et recalculerait la position des ~13 500
+  /// contours à chaque image (7 images/s mesurées sur ordinateur, décembre
+  /// 2026). Rendre le même objet évite tout ce travail : seuls les calques se
+  /// redessinent, avec leurs positions déjà calculées.
+  Widget? _calques;
+  int _generationCalques = -1;
+  bool? _detailCalques;
+
   @override
   Widget build(BuildContext context) {
-    final controller = widget.controller;
     final detail = MapCamera.of(context).zoom >= CoucheParcelles.zoomDetail;
-    _mettreAJourListes(detail);
+    if (_calques == null || _generationCalques != _generation || _detailCalques != detail) {
+      _mettreAJourListes(detail);
+      _calques = _construireCalques(detail);
+      _generationCalques = _generation;
+      _detailCalques = detail;
+    }
+    return _calques!;
+  }
+
+  Widget _construireCalques(bool detail) {
+    final controller = widget.controller;
     final selection = controller.selection;
     final maTournee = controller.maTournee;
     return Stack(
@@ -216,26 +265,8 @@ class _CoucheParcellesState extends State<CoucheParcelles> {
             ),
           ),
         // Les terrains ne captent pas le toucher (consigne : on touche la maison).
-        IgnorePointer(
-          child: PolygonLayer<String>(
-            simplificationTolerance: 0, // déjà simplifiés par tool/preparer_donnees.dart
-            polygonLabels: false,
-            polygons: _terrains,
-          ),
-        ),
-        if (_batiments.isNotEmpty)
-          GestureDetector(
-            onTap: () {
-              final ids = _toucher.value?.hitValues ?? const [];
-              if (ids.isNotEmpty) controller.toucher(ids.first);
-            },
-            child: PolygonLayer<String>(
-              hitNotifier: _toucher,
-              simplificationTolerance: 0,
-              polygonLabels: false,
-              polygons: _batiments,
-            ),
-          ),
+        CalqueContours(contours: _terrains),
+        if (!_batiments.estVide) CalqueContours(contours: _batiments, onToucher: controller.toucher),
         if (!detail && controller.maTournee == null)
           const Align(
             alignment: Alignment(0, 0.75),
